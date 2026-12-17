@@ -1,0 +1,32 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  background: #062a1f;
+  color: #f1f5f9;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+.felt {
+  background:
+    radial-gradient(ellipse at center, rgba(255,255,255,.07) 0%, rgba(0,0,0,0) 60%),
+    repeating-linear-gradient(45deg, rgba(255,255,255,.012) 0 2px, rgba(0,0,0,.02) 2px 4px),
+    linear-gradient(160deg, #0f5a3f 0%, #0b4632 50%, #07301f 100%);
+}
+.wood { background: linear-gradient(180deg, #6b3f1f, #4a2a12); }
+.tile-face {
+  background: linear-gradient(180deg, #fffdf6 0%, #f3ead2 85%, #d8c9a3 100%);
+  box-shadow: 0 2px 0 #b9a77c, 0 3px 4px rgba(0,0,0,.35);
+}
+.tile-back {
+  background: linear-gradient(180deg, #1f8a5b 0%, #136b44 100%);
+  box-shadow: 0 2px 0 #e8dcb8, 0 3px 4px rgba(0,0,0,.35);
+}
+.portrait-hint { display: none; }
+@media (orientation: portrait) and (max-width: 700px) {
+  .portrait-hint { display: flex; }
+}
