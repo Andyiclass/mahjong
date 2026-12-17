@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  background: #062a1f;
+  color: #f1f5f9;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+.felt {
+  background:
+    radial-gradient(ellipse at center, rgba(255,255,255,.08) 0%, rgba(0,0,0,0) 62%),
+    repeating-linear-gradient(45deg, rgba(255,255,255,.012) 0 2px, rgba(0,0,0,.02) 2px 4px),
+    linear-gradient(160deg, #0f5f42 0%, #0b4833 52%, #062d1d 100%);
+}
+.wood {
+  background: linear-gradient(180deg, #5c3419 0%, #3a1f0d 100%);
+  border: 1px solid rgba(250, 204, 21, 0.28);
+}
+.tile-face {
+  background: linear-gradient(180deg, #fffef9 0%, #faf3df 82%, #e6d7b2 100%);
+  border: 1px solid #d9caa3;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.95),
+    0 2px 0 #c9b78b,
+    0 3.5px 0 #15734b,
+    0 5px 6px rgba(0,0,0,.42);
+}
+.tile-back {
+  background: linear-gradient(165deg, #24a16c 0%, #167a4f 65%, #0f5c3a 100%);
+  border: 1px solid #2bb87c;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.35),
+    0 2px 0 #0d4a2f,
+    0 3px 0 #eadfc2,
+    0 4px 5px rgba(0,0,0,.42);
+}
+@keyframes diceTumble {
+  0%   { transform: rotate(0deg) scale(0.75) translateY(-14px); }
+  25%  { transform: rotate(110deg) scale(1.1) translateY(4px); }
+  50%  { transform: rotate(220deg) scale(0.95) translateY(-6px); }
+  75%  { transform: rotate(315deg) scale(1.05) translateY(2px); }
+  100% { transform: rotate(360deg) scale(1) translateY(0); }
+}
+.animate-dice {
+  animation: diceTumble 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.portrait-hint { display: none; }
+@media (orientation: portrait) and (max-width: 700px) {
+  .portrait-hint { display: flex; }
+}
