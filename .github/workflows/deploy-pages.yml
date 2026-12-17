@@ -22,14 +22,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - working-directory: client
+      - name: Install & Build Client
         run: |
+          if [ -f github-upload/client/scripts/build.mjs ]; then
+            DIR="github-upload/client"
+          else
+            DIR="client"
+          fi
+          cd "$DIR"
           npm install
           npm run build
+          mkdir -p "$GITHUB_WORKSPACE/_site"
+          cp -r dist/. "$GITHUB_WORKSPACE/_site/"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: client/dist
+          path: _site
 
   deploy:
     needs: build
