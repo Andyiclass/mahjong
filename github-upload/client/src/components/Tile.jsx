@@ -219,7 +219,7 @@ function FlowerSuit({ n }) {
   );
 }
 
-function FaceSvg({ t }) {
+export function FaceSvg({ t }) {
   const n = Number(t[0]);
   const s = t[1];
   return (

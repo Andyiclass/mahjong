@@ -6,38 +6,61 @@ html, body, #root { height: 100%; }
 body {
   margin: 0;
   font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
-  background: #062a1f;
+  background: radial-gradient(circle at 50% 35%, #0c3b2b 0%, #051c14 75%, #020e0a 100%);
   color: #f1f5f9;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
 }
 .felt {
   background:
-    radial-gradient(ellipse at center, rgba(255,255,255,.08) 0%, rgba(0,0,0,0) 62%),
-    repeating-linear-gradient(45deg, rgba(255,255,255,.012) 0 2px, rgba(0,0,0,.02) 2px 4px),
-    linear-gradient(160deg, #0f5f42 0%, #0b4833 52%, #062d1d 100%);
+    radial-gradient(ellipse at center, rgba(255,255,255,.09) 0%, rgba(0,0,0,0) 62%),
+    repeating-linear-gradient(45deg, rgba(255,255,255,.014) 0 2px, rgba(0,0,0,.022) 2px 4px),
+    linear-gradient(160deg, #116848 0%, #0b4c35 54%, #063020 100%);
+}
+.felt-board {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(45, 190, 130, 0.14) 0%, rgba(0, 0, 0, 0.25) 85%),
+    repeating-linear-gradient(45deg, rgba(255,255,255,.015) 0 2px, rgba(0,0,0,.025) 2px 4px),
+    linear-gradient(145deg, #126d4b 0%, #0c5239 55%, #083927 100%);
+  box-shadow:
+    inset 0 0 38px rgba(0, 0, 0, 0.55),
+    0 28px 60px rgba(0, 0, 0, 0.72);
 }
 .wood {
-  background: linear-gradient(180deg, #5c3419 0%, #3a1f0d 100%);
-  border: 1px solid rgba(250, 204, 21, 0.28);
+  background: linear-gradient(180deg, #63371a 0%, #3d200d 100%);
+  border: 1px solid rgba(250, 204, 21, 0.3);
 }
-.tile-face {
-  background: linear-gradient(180deg, #fffef9 0%, #faf3df 82%, #e6d7b2 100%);
-  border: 1px solid #d9caa3;
+.wood-rail {
+  background: linear-gradient(135deg, #744222 0%, #522b13 50%, #381c0a 100%);
   box-shadow:
-    inset 0 1px 0 rgba(255,255,255,.95),
-    0 2px 0 #c9b78b,
-    0 3.5px 0 #15734b,
-    0 5px 6px rgba(0,0,0,.42);
+    inset 0 2px 3px rgba(255, 225, 180, 0.28),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.55);
+}
+.p3d {
+  transform-style: preserve-3d;
+}
+/* 自己手牌：立體雙層象牙白 + 翠玉牌底 + 頂部厚度高光 */
+.tile-face {
+  background: linear-gradient(180deg, #ffffff 0%, #fcf6e6 74%, #e5d5ad 100%);
+  border: 1px solid #d7c69d;
+  border-top: 2.5px solid #fffdf8;
+  box-shadow:
+    inset 0 1px 1px rgba(255,255,255,1),
+    inset -1.5px 0 1px rgba(180,160,115,.35),
+    0 3px 0 #cbb88b,
+    0 5.5px 0 #15784e,
+    0 7px 0 #0c4b30,
+    0 10px 12px rgba(0,0,0,.52);
 }
 .tile-back {
-  background: linear-gradient(165deg, #24a16c 0%, #167a4f 65%, #0f5c3a 100%);
-  border: 1px solid #2bb87c;
+  background: linear-gradient(165deg, #28ad75 0%, #167c50 65%, #0e5938 100%);
+  border: 1px solid #35c588;
+  border-top: 2px solid #6be3af;
   box-shadow:
-    inset 0 1px 0 rgba(255,255,255,.35),
-    0 2px 0 #0d4a2f,
-    0 3px 0 #eadfc2,
-    0 4px 5px rgba(0,0,0,.42);
+    inset 0 1px 0 rgba(255,255,255,.38),
+    0 2.5px 0 #0c492e,
+    0 4.5px 0 #eadfc2,
+    0 6px 8px rgba(0,0,0,.48);
 }
 @keyframes diceTumble {
   0%   { transform: rotate(0deg) scale(0.75) translateY(-14px); }
