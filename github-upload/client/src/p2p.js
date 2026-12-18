@@ -1,6 +1,6 @@
 import { Peer } from 'peerjs';
 import { Match, DEFAULT_RULES, sanitizeRules } from '../../server/src/game.js';
-import { botAct } from '../../server/src/ai.js';
+import { botAct, suggestCharlestonTiles } from '../../server/src/ai.js';
 import { randBelow } from '../../server/src/tiles.js';
 
 const PEER_PREFIX = 'hkmj-2026-room-';
@@ -9,7 +9,9 @@ const BOT_NAMES = ['電腦·阿發', '電腦·雀神', '電腦·大三元', '電
 const BOT_DELAY = 700;
 const DICE_BOT_DELAY = 1600;
 const DICE_TIME_LIMIT = 12;
-const OFFLINE_LIMIT = 10;
+const CHARLESTON_TIME_LIMIT = 25;
+export const NEXT_HAND_LIMIT_MS = 30_000;  // 結算視窗 30 秒未選繼續即自動離場
+export const RECONNECT_WINDOW_MS = 60_000; // 斷線 60 秒內可重連，逾 60 秒禁止重連舊局
 
 const PEER_OPTS = {
   secure: true,
@@ -28,11 +30,14 @@ function genRoomCode() {
 }
 
 class P2PHostRoom {
-  constructor(id, onHostState) {
+  constructor(id, onHostState, onHostAutoLeft) {
     this.id = id;
     this.onHostState = onHostState;
-    this.players = []; // { id, name, isBot, connected, seat }
-    this.conns = new Map(); // playerId -> DataConnection
+    this.onHostAutoLeft = onHostAutoLeft;
+    this.players = []; // { id, name, isBot, connected, seat, disconnectedAt, reconnectDeadline }
+    this.conns = new Map();
+    this.expireTimers = new Map();
+    this.expiredIds = new Set();
     this.hostId = null;
     this.rules = { ...DEFAULT_RULES };
     this.status = 'lobby';
@@ -41,7 +46,7 @@ class P2PHostRoom {
     this.timer = null;
     this.botTimer = null;
     this.deadline = null;
-    this.p2pStatus = 'connecting'; // 'connecting' | 'online' | 'offline'
+    this.p2pStatus = 'connecting';
   }
 
   toSnapshot() {
@@ -51,23 +56,35 @@ class P2PHostRoom {
       rules: this.rules,
       status: this.status,
       players: this.players,
+      expiredIds: [...this.expiredIds],
       ready: [...this.ready],
       match: this.match ? this.match.toJSON() : null,
       savedAt: Date.now(),
     };
   }
 
-  static fromSnapshot(snap, onHostState) {
-    const r = new P2PHostRoom(snap.id, onHostState);
+  static fromSnapshot(snap, onHostState, onHostAutoLeft) {
+    const r = new P2PHostRoom(snap.id, onHostState, onHostAutoLeft);
     r.hostId = snap.hostId;
     r.rules = sanitizeRules(snap.rules);
     r.status = snap.status || 'lobby';
-    r.players = (snap.players || []).map((p) => ({
-      ...p,
-      connected: p.isBot || p.id === snap.hostId,
-    }));
+    r.expiredIds = new Set(snap.expiredIds || []);
+    const now = Date.now();
+    r.players = (snap.players || []).map((p) => {
+      const isOnline = p.isBot || p.id === snap.hostId;
+      return {
+        ...p,
+        connected: isOnline,
+        disconnectedAt: isOnline ? null : (p.disconnectedAt || now),
+        reconnectDeadline: isOnline ? null : ((p.disconnectedAt || now) + RECONNECT_WINDOW_MS),
+      };
+    });
     r.ready = new Set(snap.ready || []);
     if (snap.match) r.match = Match.fromJSON(snap.match);
+    // 為等待重連中的遠端玩家啟動剩餘的 60 秒接管計時器
+    for (const p of r.players) {
+      if (!p.isBot && !p.connected) r.scheduleExpire(p);
+    }
     return r;
   }
 
@@ -75,6 +92,50 @@ class P2PHostRoom {
     try {
       localStorage.setItem(SNAP_KEY, JSON.stringify(this.toSnapshot()));
     } catch { /* ignore quota */ }
+  }
+
+  clearExpireTimer(playerId) {
+    const t = this.expireTimers.get(playerId);
+    if (t) {
+      clearTimeout(t);
+      this.expireTimers.delete(playerId);
+    }
+  }
+
+  scheduleExpire(p) {
+    this.clearExpireTimer(p.id);
+    const remain = Math.max(0, (p.reconnectDeadline || Date.now() + RECONNECT_WINDOW_MS) - Date.now());
+    const pid = p.id;
+    const t = setTimeout(() => {
+      this.expireTimers.delete(pid);
+      const cur = this.byId(pid);
+      if (cur && !cur.isBot && !cur.connected) {
+        this.convertPlayerToBot(cur, 'AI接管');
+        if (this.match?.hand?.phase === 'end') this.checkReadyAdvance();
+        this.afterChange();
+      }
+    }, remain);
+    this.expireTimers.set(pid, t);
+  }
+
+  convertPlayerToBot(p, tag = 'AI接管') {
+    if (!p || p.isBot) return;
+    const oldId = p.id;
+    this.clearExpireTimer(oldId);
+    this.expiredIds.add(oldId);
+    const conn = this.conns.get(oldId);
+    if (conn) {
+      this.conns.delete(oldId);
+      try { conn.close(); } catch { /* ignore */ }
+    }
+    p.id = `bot-takeover-${this.id}-${p.seat}-${Date.now()}`;
+    p.isBot = true;
+    p.connected = true;
+    p.disconnectedAt = null;
+    p.reconnectDeadline = null;
+    if (!p.name.includes('AI') && !p.name.includes('電腦')) {
+      p.name = `${p.name.slice(0, 7)}(${tag})`;
+    }
   }
 
   freeSeat() {
@@ -85,16 +146,42 @@ class P2PHostRoom {
   byId(id) { return this.players.find((p) => p.id === id); }
 
   join(playerId, name) {
+    if (this.expiredIds.has(playerId)) {
+      const err = new Error('斷線超過 60 秒或已離開牌局，請重新建立新房間');
+      err.expired = true;
+      throw err;
+    }
     const existing = this.byId(playerId);
     if (existing) {
+      if (existing.disconnectedAt && Date.now() - existing.disconnectedAt > RECONNECT_WINDOW_MS) {
+        this.convertPlayerToBot(existing, 'AI接管');
+        const err = new Error('斷線已超過 60 秒，原座位已由 AI 接管，請重新建立房間');
+        err.expired = true;
+        throw err;
+      }
+      this.clearExpireTimer(playerId);
       existing.connected = true;
+      existing.disconnectedAt = null;
+      existing.reconnectDeadline = null;
       if (name) existing.name = String(name).slice(0, 12);
       return existing;
     }
-    if (this.status !== 'lobby') throw new Error('牌局已開始，無法加入');
+    if (this.status !== 'lobby') {
+      const err = new Error('牌局已開始，無法中途加入');
+      err.expired = true;
+      throw err;
+    }
     const seat = this.freeSeat();
     if (seat < 0) throw new Error('房間已滿');
-    const p = { id: playerId, name: String(name || '玩家').slice(0, 12), isBot: false, connected: true, seat };
+    const p = {
+      id: playerId,
+      name: String(name || '玩家').slice(0, 12),
+      isBot: false,
+      connected: true,
+      seat,
+      disconnectedAt: null,
+      reconnectDeadline: null,
+    };
     this.players.push(p);
     if (!this.hostId) this.hostId = playerId;
     return p;
@@ -118,8 +205,17 @@ class P2PHostRoom {
   }
 
   removePlayer(byId, targetId) {
-    if (this.status !== 'lobby') throw new Error('牌局已開始');
+    if (this.status !== 'lobby') {
+      if (byId !== targetId) throw new Error('牌局中不可踢出玩家');
+      const p = this.byId(targetId);
+      if (p) {
+        this.convertPlayerToBot(p, '離場AI');
+        if (this.match?.hand?.phase === 'end') this.checkReadyAdvance();
+      }
+      return;
+    }
     if (byId !== this.hostId && byId !== targetId) throw new Error('只有房主可以移除玩家');
+    this.clearExpireTimer(targetId);
     const conn = this.conns.get(targetId);
     if (conn) {
       try { conn.send({ type: 'kicked' }); conn.close(); } catch { /* ignore */ }
@@ -151,7 +247,18 @@ class P2PHostRoom {
 
   setConnected(playerId, connected) {
     const p = this.byId(playerId);
-    if (p) p.connected = connected;
+    if (!p || p.isBot) return;
+    if (connected) {
+      this.clearExpireTimer(playerId);
+      p.connected = true;
+      p.disconnectedAt = null;
+      p.reconnectDeadline = null;
+      return;
+    }
+    p.connected = false;
+    p.disconnectedAt = Date.now();
+    p.reconnectDeadline = p.disconnectedAt + RECONNECT_WINDOW_MS;
+    this.scheduleExpire(p);
   }
 
   action(playerId, a) {
@@ -161,7 +268,9 @@ class P2PHostRoom {
     const s = p.seat;
     switch (a.type) {
       case 'roll': h.rollDice(s); break;
-      case 'discard': h.discard(s, a.tile); break;
+      case 'charleston': h.submitCharleston(s, a.tiles); break;
+      case 'swap_joker': h.swapJoker(s, a.targetSeat, a.meldIdx); break;
+      case 'discard': h.discard(s, a.tile, !!a.riichi); break;
       case 'zimo': h.zimo(s); break;
       case 'kong': h.declareKong(s, a.tile); break;
       case 'respond': h.respond(s, a.action, a.tiles); break;
@@ -171,11 +280,41 @@ class P2PHostRoom {
   }
 
   markReady(s) {
-    const h = this.match.hand;
-    if (h.phase !== 'end') return;
+    const h = this.match?.hand;
+    if (!h || h.phase !== 'end') return;
     this.ready.add(s);
-    const allReady = this.players.every((p) => p.isBot || !p.connected || this.ready.has(p.seat));
-    if (allReady) this.advanceHand();
+    this.checkReadyAdvance();
+  }
+
+  checkReadyAdvance() {
+    const humans = this.players.filter((p) => !p.isBot);
+    if (humans.length === 0) return;
+    if (humans.every((p) => this.ready.has(p.seat))) this.advanceHand();
+  }
+
+  handleNextHandTimeout() {
+    const h = this.match?.hand;
+    if (!h || h.phase !== 'end') return;
+    const hostPlayer = this.byId(this.hostId);
+    // 若房主自己 30 秒未選繼續：通知所有訪客並讓房主自動離場
+    if (hostPlayer && !this.ready.has(hostPlayer.seat)) {
+      for (const conn of this.conns.values()) {
+        try { conn.send({ type: 'auto_left', reason: '房主逾時未繼續，房間已關閉' }); } catch { /* ignore */ }
+      }
+      this.onHostAutoLeft?.('30 秒內未選擇繼續下一局，已自動離場');
+      return;
+    }
+
+    const unreadyGuests = this.players.filter((p) => !p.isBot && p.id !== this.hostId && !this.ready.has(p.seat));
+    for (const p of unreadyGuests) {
+      const conn = this.conns.get(p.id);
+      if (conn) {
+        try { conn.send({ type: 'auto_left', reason: '30 秒內未選擇繼續下一局，已自動離場' }); } catch { /* ignore */ }
+      }
+      this.convertPlayerToBot(p, '離場AI');
+    }
+    this.advanceHand();
+    this.afterChange();
   }
 
   advanceHand() {
@@ -188,6 +327,7 @@ class P2PHostRoom {
     const h = this.match?.hand;
     if (!h) return [];
     if (h.phase === 'dice_dealer' || h.phase === 'dice_wall') return [h.turn];
+    if (h.phase === 'charleston') return [0, 1, 2, 3].filter((s) => !h.charlestonPicks[s]);
     if (h.phase === 'discard') return [h.turn];
     if (h.phase === 'claim') return Object.keys(h.claim.opts).map(Number).filter((s) => !h.claim.responses[s]);
     return [];
@@ -200,30 +340,35 @@ class P2PHostRoom {
     if (this.status === 'playing' && this.match) {
       const h = this.match.hand;
       const isDice = h.phase === 'dice_dealer' || h.phase === 'dice_wall';
+      const isCharleston = h.phase === 'charleston';
       const pending = this.pendingSeats();
-      const humans = pending.map((s) => this.bySeat(s)).filter((p) => !p.isBot);
-      const bots = pending.filter((s) => this.bySeat(s).isBot);
-      if (bots.length) {
+
+      // 斷線玩家立即由 AI 自動接管代打，確保在線玩家流暢繼續遊玩！
+      const onlineHumans = pending.map((s) => this.bySeat(s)).filter((p) => p && !p.isBot && p.connected);
+      const aiControlled = pending.filter((s) => {
+        const pl = this.bySeat(s);
+        return pl && (pl.isBot || !pl.connected);
+      });
+
+      if (aiControlled.length) {
         const delay = isDice ? DICE_BOT_DELAY : BOT_DELAY;
         this.botTimer = setTimeout(() => {
-          for (const s of bots) { try { botAct(h, s); } catch { /* stale */ } }
+          for (const s of aiControlled) { try { botAct(h, s); } catch { /* stale */ } }
           this.afterChange();
         }, delay);
       }
-      let limit = isDice ? DICE_TIME_LIMIT : this.rules.timeLimit;
-      if (humans.length && humans.every((p) => !p.connected)) limit = limit ? Math.min(limit, OFFLINE_LIMIT) : OFFLINE_LIMIT;
-      if (humans.length && limit) {
+
+      const limit = isDice ? DICE_TIME_LIMIT : isCharleston ? CHARLESTON_TIME_LIMIT : this.rules.timeLimit;
+      if (onlineHumans.length && limit) {
         this.deadline = Date.now() + limit * 1000;
         this.timer = setTimeout(() => this.timeout(), limit * 1000 + 300);
       }
+
       if (h.phase === 'end') {
-        this.deadline = Date.now() + 30000;
+        this.deadline = Date.now() + NEXT_HAND_LIMIT_MS;
         this.timer = setTimeout(() => {
-          if (h.phase === 'end' && this.match?.hand === h) {
-            this.advanceHand();
-            this.afterChange();
-          }
-        }, 30000);
+          if (h.phase === 'end' && this.match?.hand === h) this.handleNextHandTimeout();
+        }, NEXT_HAND_LIMIT_MS);
       }
     }
     this.saveSnapshot();
@@ -236,6 +381,12 @@ class P2PHostRoom {
     try {
       if (h.phase === 'dice_dealer' || h.phase === 'dice_wall') {
         h.rollDice(h.turn);
+      } else if (h.phase === 'charleston') {
+        for (const s of this.pendingSeats()) {
+          if (h.phase === 'charleston' && !h.charlestonPicks[s]) {
+            h.submitCharleston(s, suggestCharlestonTiles(h.p[s].hand));
+          }
+        }
       } else if (h.phase === 'discard') {
         const s = h.turn;
         const sa = h.selfActions(s);
@@ -255,7 +406,9 @@ class P2PHostRoom {
       status: this.status,
       p2pStatus: this.p2pStatus,
       rules: this.rules,
-      players: this.players.map(({ id, name, isBot, connected, seat }) => ({ id, name, isBot, connected, seat })),
+      players: this.players.map(({ id, name, isBot, connected, seat, reconnectDeadline }) => ({
+        id, name, isBot, connected, seat, reconnectDeadline,
+      })),
       ready: [...this.ready],
       history: this.match?.history || [],
       finalScores: this.match?.scores || null,
@@ -288,6 +441,8 @@ class P2PHostRoom {
   destroy() {
     clearTimeout(this.timer);
     clearTimeout(this.botTimer);
+    for (const t of this.expireTimers.values()) clearTimeout(t);
+    this.expireTimers.clear();
     for (const conn of this.conns.values()) {
       try { conn.close(); } catch { /* ignore */ }
     }
@@ -296,14 +451,15 @@ class P2PHostRoom {
 }
 
 export function createP2PTransport() {
-  const listeners = { connect: new Set(), disconnect: new Set(), state: new Set() };
+  const listeners = { connect: new Set(), disconnect: new Set(), state: new Set(), auto_left: new Set() };
   const fire = (ev, arg) => listeners[ev]?.forEach((fn) => fn(arg));
 
   let hostRoom = null;
   let hostPeer = null;
   let guestPeer = null;
   let guestConn = null;
-  let guestInfo = null; // { roomId, playerId, name }
+  let guestInfo = null;
+  let disconnectedSince = null;
   let reconnectTimer = null;
   let pingTimer = null;
   let reqSeq = 0;
@@ -317,6 +473,8 @@ export function createP2PTransport() {
   };
 
   const setConnected = (val) => {
+    if (val) disconnectedSince = null;
+    else if (!disconnectedSince) disconnectedSince = Date.now();
     if (transport.connected === val) return;
     transport.connected = val;
     fire(val ? 'connect' : 'disconnect');
@@ -327,6 +485,7 @@ export function createP2PTransport() {
     clearInterval(pingTimer);
     reconnectTimer = null;
     pingTimer = null;
+    disconnectedSince = null;
     for (const [, p] of pendingReqs) p.resolve({ ok: false, error: '連線已關閉' });
     pendingReqs.clear();
     if (hostRoom) { hostRoom.destroy(); hostRoom = null; }
@@ -339,6 +498,12 @@ export function createP2PTransport() {
     }
   }
 
+  function handleHostAutoLeft(reason) {
+    cleanupAll(true);
+    setConnected(true);
+    fire('auto_left', { reason });
+  }
+
   function handleHostEvent(pid, event, payload = {}) {
     if (!hostRoom) throw new Error('房間不存在');
     switch (event) {
@@ -349,8 +514,7 @@ export function createP2PTransport() {
       case 'back_to_lobby': hostRoom.backToLobby(pid); break;
       case 'action': hostRoom.action(pid, payload); break;
       case 'leave_room':
-        if (hostRoom.status === 'lobby') hostRoom.removePlayer(pid, pid);
-        else hostRoom.setConnected(pid, false);
+        hostRoom.removePlayer(pid, pid);
         break;
       default: throw new Error('未知指令');
     }
@@ -376,15 +540,19 @@ export function createP2PTransport() {
             return;
           }
           if (!conn.playerId) throw new Error('尚未加入房間');
-          handleHostEvent(conn.playerId, event, payload);
+          const pid = conn.playerId;
+          if (event === 'leave_room') conn.voluntaryLeave = true;
+          handleHostEvent(pid, event, payload);
           conn.send({ type: 'ack', reqId, res: { ok: true } });
         } catch (e) {
-          try { conn.send({ type: 'ack', reqId, res: { ok: false, error: e.message } }); } catch { /* ignore */ }
+          try {
+            conn.send({ type: 'ack', reqId, res: { ok: false, error: e.message, expired: !!e.expired } });
+          } catch { /* ignore */ }
         }
       }
     });
     const onDrop = () => {
-      if (!hostRoom || !conn.playerId) return;
+      if (!hostRoom || !conn.playerId || conn.voluntaryLeave) return;
       if (hostRoom.conns.get(conn.playerId) === conn) {
         hostRoom.conns.delete(conn.playerId);
         hostRoom.setConnected(conn.playerId, false);
@@ -442,7 +610,7 @@ export function createP2PTransport() {
 
     for (let tries = 0; tries < 5; tries++) {
       const code = genRoomCode();
-      const room = new P2PHostRoom(code, (st) => fire('state', st));
+      const room = new P2PHostRoom(code, (st) => fire('state', st), handleHostAutoLeft);
       room.join(playerId, name);
       if (rules) room.updateRules(playerId, rules);
       hostRoom = room;
@@ -460,12 +628,11 @@ export function createP2PTransport() {
   async function restoreHostRoom(snap, playerId, name) {
     cleanupAll(false);
     setConnected(true);
-    const room = P2PHostRoom.fromSnapshot(snap, (st) => fire('state', st));
+    const room = P2PHostRoom.fromSnapshot(snap, (st) => fire('state', st), handleHostAutoLeft);
     room.join(playerId, name);
     hostRoom = room;
     room.afterChange();
 
-    // 重新整理後舊 Peer ID 可能需 1-3 秒才在信令伺服器釋放，背景重試綁定
     (async () => {
       for (let i = 0; i < 6; i++) {
         if (hostRoom !== room) return;
@@ -505,10 +672,29 @@ export function createP2PTransport() {
   function scheduleGuestReconnect() {
     if (!guestInfo || reconnectTimer) return;
     setConnected(false);
+    // 斷線超過 60 秒即放棄自動重連，要求重新開房
+    if (disconnectedSince && Date.now() - disconnectedSince > RECONNECT_WINDOW_MS) {
+      cleanupAll(false);
+      setConnected(true);
+      fire('auto_left', { reason: '中斷連線已超過 60 秒，原座位已交由 AI 接管，請重新建立或加入新房間。' });
+      return;
+    }
     reconnectTimer = setTimeout(async () => {
       reconnectTimer = null;
       if (!guestInfo) return;
+      if (disconnectedSince && Date.now() - disconnectedSince > RECONNECT_WINDOW_MS) {
+        cleanupAll(false);
+        setConnected(true);
+        fire('auto_left', { reason: '中斷連線已超過 60 秒，原座位已交由 AI 接管，請重新建立或加入新房間。' });
+        return;
+      }
       const res = await connectAsGuest(guestInfo, true);
+      if (res.expired) {
+        cleanupAll(false);
+        setConnected(true);
+        fire('auto_left', { reason: res.error || '斷線已超過 60 秒，請重新建立新房間。' });
+        return;
+      }
       if (!res.ok && guestInfo) scheduleGuestReconnect();
     }, 2400);
   }
@@ -538,7 +724,7 @@ export function createP2PTransport() {
 
       const overallTimer = setTimeout(() => {
         done({ ok: false, error: `連線房間 ${code} 逾時，請確認房主網頁仍開啟中` });
-      }, 10000);
+      }, 9000);
 
       peer.on('error', (err) => {
         if (err?.type === 'peer-unavailable') {
@@ -580,9 +766,11 @@ export function createP2PTransport() {
           } else if (msg.type === 'state') {
             setConnected(true);
             fire('state', msg.state);
-          } else if (msg.type === 'kicked') {
+          } else if (msg.type === 'kicked' || msg.type === 'auto_left') {
+            const reason = msg.reason || '已離開房間';
             cleanupAll(false);
-            fire('state', null);
+            setConnected(true);
+            fire('auto_left', { reason });
           }
         });
 
@@ -603,13 +791,18 @@ export function createP2PTransport() {
 
       if (event === 'join_room') {
         const code = String(payload.roomId || '').toUpperCase();
-        // 若此玩家正是該房間的房主（例如重新整理網頁），直接還原房主狀態
+        // 房主重新整理：僅限中斷連線 60 秒內可還原原牌局！超過 60 秒即清除快照，需重新建立房間
         try {
           const raw = localStorage.getItem(SNAP_KEY);
           if (raw) {
             const snap = JSON.parse(raw);
-            if (snap?.id === code && snap?.hostId === payload.playerId && Date.now() - (snap.savedAt || 0) < 6 * 3600 * 1000) {
-              return await restoreHostRoom(snap, payload.playerId, payload.name);
+            if (snap?.id === code && snap?.hostId === payload.playerId) {
+              const lastTs = Number(localStorage.getItem('mj_last_active_ts') || snap.savedAt || 0);
+              if (Date.now() - lastTs <= RECONNECT_WINDOW_MS) {
+                return await restoreHostRoom(snap, payload.playerId, payload.name);
+              }
+              localStorage.removeItem(SNAP_KEY);
+              return { ok: false, expired: true, error: '中斷連線已超過 60 秒，請重新建立新房間' };
             }
           }
         } catch { /* ignore corrupt snapshot */ }
@@ -618,6 +811,9 @@ export function createP2PTransport() {
 
       if (event === 'leave_room') {
         if (hostRoom) {
+          for (const conn of hostRoom.conns.values()) {
+            try { conn.send({ type: 'auto_left', reason: '房主已離開房間' }); } catch { /* ignore */ }
+          }
           cleanupAll(true);
           return { ok: true };
         }
