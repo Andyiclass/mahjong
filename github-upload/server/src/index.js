@@ -37,7 +37,7 @@ io.on('connection', (socket) => {
       const r = fn(payload);
       cb({ ok: true, ...(r || {}) });
     } catch (e) {
-      cb({ ok: false, error: e.message });
+      cb({ ok: false, error: e.message, expired: !!e.expired });
     }
   };
   const ctx = () => {
@@ -81,8 +81,7 @@ io.on('connection', (socket) => {
 
   socket.on('leave_room', handler(() => {
     const { room, pid } = ctx();
-    if (room.status === 'lobby') room.removePlayer(pid, pid);
-    else room.setConnected(pid, false);
+    room.removePlayer(pid, pid);
     socket.data = {};
     room.afterChange();
   }));

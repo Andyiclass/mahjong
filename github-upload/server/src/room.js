@@ -1,17 +1,21 @@
 import { Match, DEFAULT_RULES, sanitizeRules } from './game.js';
-import { botAct } from './ai.js';
+import { botAct, suggestCharlestonTiles } from './ai.js';
 
 const BOT_NAMES = ['電腦·阿發', '電腦·雀神', '電腦·大三元', '電腦·清一色'];
 const BOT_DELAY = 700;
 const DICE_BOT_DELAY = 1600;
 const DICE_TIME_LIMIT = 12;
-const OFFLINE_LIMIT = 10; // 斷線玩家的代打秒數
+const CHARLESTON_TIME_LIMIT = 25;
+export const NEXT_HAND_LIMIT_MS = 30_000;   // 結算視窗 30 秒未選繼續即自動離場
+export const RECONNECT_WINDOW_MS = 60_000;  // 斷線 60 秒內可重連，逾時永久轉交 AI 並禁止重連
 
 export class Room {
   constructor(id, io) {
     this.id = id;
     this.io = io;
-    this.players = []; // {id,name,isBot,socketId,connected,seat}
+    this.players = []; // {id,name,isBot,socketId,connected,seat,disconnectedAt,reconnectDeadline}
+    this.expireTimers = new Map(); // playerId -> timeout
+    this.expiredIds = new Set();   // 斷線逾 60 秒或已離場之 playerId（不可再重連原局）
     this.hostId = null;
     this.rules = { ...DEFAULT_RULES };
     this.status = 'lobby';
@@ -30,24 +34,78 @@ export class Room {
   bySeat(s) { return this.players.find((p) => p.seat === s); }
   byId(id) { return this.players.find((p) => p.id === id); }
 
+  clearExpireTimer(playerId) {
+    const t = this.expireTimers.get(playerId);
+    if (t) {
+      clearTimeout(t);
+      this.expireTimers.delete(playerId);
+    }
+  }
+
   join(playerId, name, socketId) {
+    if (this.expiredIds.has(playerId)) {
+      const err = new Error('斷線超過 60 秒或已離開牌局，請重新建立新房間');
+      err.expired = true;
+      throw err;
+    }
     const existing = this.byId(playerId);
     if (existing) {
+      if (existing.disconnectedAt && Date.now() - existing.disconnectedAt > RECONNECT_WINDOW_MS) {
+        this.convertPlayerToBot(existing, 'AI接管');
+        const err = new Error('斷線已超過 60 秒，原座位已由 AI 接管，請重新建立房間');
+        err.expired = true;
+        throw err;
+      }
+      this.clearExpireTimer(playerId);
       existing.socketId = socketId;
       existing.connected = true;
-      if (name) existing.name = name;
+      existing.disconnectedAt = null;
+      existing.reconnectDeadline = null;
+      if (name) existing.name = String(name).slice(0, 12);
       return existing;
     }
-    if (this.status !== 'lobby') throw new Error('牌局已開始，無法加入');
+    if (this.status !== 'lobby') {
+      const err = new Error('牌局已開始，無法中途加入');
+      err.expired = true;
+      throw err;
+    }
     const seat = this.freeSeat();
     if (seat < 0) throw new Error('房間已滿');
-    const p = { id: playerId, name: String(name || '玩家').slice(0, 12), isBot: false, socketId, connected: true, seat };
+    const p = {
+      id: playerId,
+      name: String(name || '玩家').slice(0, 12),
+      isBot: false,
+      socketId,
+      connected: true,
+      seat,
+      disconnectedAt: null,
+      reconnectDeadline: null,
+    };
     this.players.push(p);
     if (!this.hostId) this.hostId = playerId;
     return p;
   }
 
-  addBot(byId) {
+  convertPlayerToBot(p, tag = 'AI接管') {
+    if (!p || p.isBot) return;
+    const oldId = p.id;
+    this.clearExpireTimer(oldId);
+    this.expiredIds.add(oldId);
+    p.id = `bot-takeover-${this.id}-${p.seat}-${Date.now()}`;
+    p.isBot = true;
+    p.connected = true;
+    p.socketId = null;
+    p.disconnectedAt = null;
+    p.reconnectDeadline = null;
+    if (!p.name.includes('AI') && !p.name.includes('電腦')) {
+      p.name = `${p.name.slice(0, 7)}(${tag})`;
+    }
+    if (this.hostId === oldId) {
+      this.hostId = this.players.find((x) => !x.isBot)?.id || null;
+    }
+  }
+
+  addBot() {
     if (this.status !== 'lobby') throw new Error('牌局已開始');
     const seat = this.freeSeat();
     if (seat < 0) throw new Error('房間已滿');
@@ -57,8 +115,18 @@ export class Room {
   }
 
   removePlayer(byId, targetId) {
-    if (this.status !== 'lobby') throw new Error('牌局已開始');
+    if (this.status !== 'lobby') {
+      // 牌局進行中或結算中主動離開：由 AI 接管該座位，確保其他玩家可繼續遊玩
+      if (byId !== targetId) throw new Error('牌局中不可踢出玩家');
+      const p = this.byId(targetId);
+      if (p) {
+        this.convertPlayerToBot(p, '離場AI');
+        if (this.match?.hand?.phase === 'end') this.checkReadyAdvance();
+      }
+      return;
+    }
     if (byId !== this.hostId && byId !== targetId) throw new Error('只有房主可以移除玩家');
+    this.clearExpireTimer(targetId);
     this.players = this.players.filter((p) => p.id !== targetId);
     if (targetId === this.hostId) this.hostId = this.players.find((p) => !p.isBot)?.id || null;
   }
@@ -86,7 +154,29 @@ export class Room {
 
   setConnected(playerId, connected) {
     const p = this.byId(playerId);
-    if (p) p.connected = connected;
+    if (!p || p.isBot) return;
+    if (connected) {
+      this.clearExpireTimer(playerId);
+      p.connected = true;
+      p.disconnectedAt = null;
+      p.reconnectDeadline = null;
+      return;
+    }
+    p.connected = false;
+    p.disconnectedAt = Date.now();
+    p.reconnectDeadline = p.disconnectedAt + RECONNECT_WINDOW_MS;
+    this.clearExpireTimer(playerId);
+    // 60 秒內未重連：永久轉交 AI 接管並標記過期，重開連結不會再重連舊進度
+    const timer = setTimeout(() => {
+      this.expireTimers.delete(playerId);
+      const cur = this.byId(playerId);
+      if (cur && !cur.isBot && !cur.connected) {
+        this.convertPlayerToBot(cur, 'AI接管');
+        if (this.match?.hand?.phase === 'end') this.checkReadyAdvance();
+        this.afterChange();
+      }
+    }, RECONNECT_WINDOW_MS);
+    this.expireTimers.set(playerId, timer);
   }
 
   action(playerId, a) {
@@ -96,7 +186,9 @@ export class Room {
     const s = p.seat;
     switch (a.type) {
       case 'roll': h.rollDice(s); break;
-      case 'discard': h.discard(s, a.tile); break;
+      case 'charleston': h.submitCharleston(s, a.tiles); break;
+      case 'swap_joker': h.swapJoker(s, a.targetSeat, a.meldIdx); break;
+      case 'discard': h.discard(s, a.tile, !!a.riichi); break;
       case 'zimo': h.zimo(s); break;
       case 'kong': h.declareKong(s, a.tile); break;
       case 'respond': h.respond(s, a.action, a.tiles); break;
@@ -106,11 +198,37 @@ export class Room {
   }
 
   markReady(s) {
-    const h = this.match.hand;
-    if (h.phase !== 'end') return;
+    const h = this.match?.hand;
+    if (!h || h.phase !== 'end') return;
     this.ready.add(s);
-    const allReady = this.players.every((p) => p.isBot || !p.connected || this.ready.has(p.seat));
+    this.checkReadyAdvance();
+  }
+
+  checkReadyAdvance() {
+    const humans = this.players.filter((p) => !p.isBot);
+    if (humans.length === 0) return;
+    const allReady = humans.every((p) => this.ready.has(p.seat));
     if (allReady) this.advanceHand();
+  }
+
+  // 結算視窗 30 秒到期：未按「繼續下一局」的真人玩家自動離場（座位轉 AI 接管），已準備玩家繼續下一局
+  handleNextHandTimeout() {
+    const h = this.match?.hand;
+    if (!h || h.phase !== 'end') return;
+    const unreadyHumans = this.players.filter((p) => !p.isBot && !this.ready.has(p.seat));
+    for (const p of unreadyHumans) {
+      if (p.socketId) {
+        this.io.to(p.socketId).emit('auto_left', { reason: '30 秒內未選擇繼續下一局，已自動離場' });
+      }
+      this.convertPlayerToBot(p, '離場AI');
+    }
+    const remainingHumans = this.players.filter((p) => !p.isBot);
+    if (remainingHumans.length > 0) {
+      this.advanceHand();
+    } else {
+      this.status = 'ended';
+    }
+    this.afterChange();
   }
 
   advanceHand() {
@@ -119,11 +237,11 @@ export class Room {
     this.match.nextHand();
   }
 
-  // 判斷誰在等待操作
   pendingSeats() {
     const h = this.match?.hand;
     if (!h) return [];
     if (h.phase === 'dice_dealer' || h.phase === 'dice_wall') return [h.turn];
+    if (h.phase === 'charleston') return [0, 1, 2, 3].filter((s) => !h.charlestonPicks[s]);
     if (h.phase === 'discard') return [h.turn];
     if (h.phase === 'claim') return Object.keys(h.claim.opts).map(Number).filter((s) => !h.claim.responses[s]);
     return [];
@@ -137,26 +255,35 @@ export class Room {
     if (this.status === 'playing' && this.match) {
       const h = this.match.hand;
       const isDice = h.phase === 'dice_dealer' || h.phase === 'dice_wall';
+      const isCharleston = h.phase === 'charleston';
       const pending = this.pendingSeats();
-      const humans = pending.map((s) => this.bySeat(s)).filter((p) => !p.isBot);
-      const bots = pending.filter((s) => this.bySeat(s).isBot);
-      if (bots.length) {
+
+      // 在線真人玩家 vs 電腦或暫時斷線玩家（斷線期間立即由 AI 自動代打，絕不卡住其他玩家！）
+      const onlineHumans = pending.map((s) => this.bySeat(s)).filter((p) => p && !p.isBot && p.connected);
+      const aiControlled = pending.filter((s) => {
+        const pl = this.bySeat(s);
+        return pl && (pl.isBot || !pl.connected);
+      });
+
+      if (aiControlled.length) {
         const delay = isDice ? DICE_BOT_DELAY : BOT_DELAY;
         this.botTimer = setTimeout(() => {
-          for (const s of bots) { try { botAct(h, s); } catch (e) { /* stale */ } }
+          for (const s of aiControlled) { try { botAct(h, s); } catch { /* stale */ } }
           this.afterChange();
         }, delay);
       }
-      let limit = isDice ? DICE_TIME_LIMIT : this.rules.timeLimit;
-      if (humans.length && humans.every((p) => !p.connected)) limit = limit ? Math.min(limit, OFFLINE_LIMIT) : OFFLINE_LIMIT;
-      if (humans.length && limit) {
+
+      const limit = isDice ? DICE_TIME_LIMIT : isCharleston ? CHARLESTON_TIME_LIMIT : this.rules.timeLimit;
+      if (onlineHumans.length && limit) {
         this.deadline = Date.now() + limit * 1000;
         this.timer = setTimeout(() => this.timeout(), limit * 1000 + 300);
       }
+
       if (h.phase === 'end') {
-        // 自動進入下一局（避免卡住）
-        this.deadline = Date.now() + 30000;
-        this.timer = setTimeout(() => { if (h.phase === 'end' && this.match?.hand === h) { this.advanceHand(); this.afterChange(); } }, 30000);
+        this.deadline = Date.now() + NEXT_HAND_LIMIT_MS;
+        this.timer = setTimeout(() => {
+          if (h.phase === 'end' && this.match?.hand === h) this.handleNextHandTimeout();
+        }, NEXT_HAND_LIMIT_MS);
       }
     }
     this.broadcast();
@@ -168,6 +295,12 @@ export class Room {
     try {
       if (h.phase === 'dice_dealer' || h.phase === 'dice_wall') {
         h.rollDice(h.turn);
+      } else if (h.phase === 'charleston') {
+        for (const s of this.pendingSeats()) {
+          if (h.phase === 'charleston' && !h.charlestonPicks[s]) {
+            h.submitCharleston(s, suggestCharlestonTiles(h.p[s].hand));
+          }
+        }
       } else if (h.phase === 'discard') {
         const s = h.turn;
         const sa = h.selfActions(s);
@@ -186,7 +319,9 @@ export class Room {
       hostId: this.hostId,
       status: this.status,
       rules: this.rules,
-      players: this.players.map(({ id, name, isBot, connected, seat }) => ({ id, name, isBot, connected, seat })),
+      players: this.players.map(({ id, name, isBot, connected, seat, reconnectDeadline }) => ({
+        id, name, isBot, connected, seat, reconnectDeadline,
+      })),
       ready: [...this.ready],
       history: this.match?.history || [],
       finalScores: this.match?.scores || null,
@@ -209,6 +344,6 @@ export class Room {
   }
 
   isAbandoned() {
-    return !this.players.some((p) => !p.isBot && p.connected) && Date.now() - this.lastActive > 30 * 60 * 1000;
+    return !this.players.some((p) => !p.isBot && p.connected) && Date.now() - this.lastActive > 5 * 60 * 1000;
   }
 }
