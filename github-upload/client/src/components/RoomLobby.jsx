@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { emit } from '../socket.js';
 import { WIND } from './Tile.jsx';
+import { VARIANT_INFO } from '../../../server/src/variants.js';
 
 const Opt = ({ label, children }) => (
   <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 py-2 border-b border-white/10">
     <div className="sm:w-28 text-emerald-200 text-sm shrink-0">{label}</div>
-    <div className="flex flex-wrap gap-2">{children}</div>
+    <div className="flex flex-wrap gap-2 items-center">{children}</div>
   </div>
 );
 
@@ -22,6 +23,8 @@ export default function RoomLobby({ state, onLeave }) {
   const { room, you } = state;
   const isHost = room.hostId === you.id;
   const r = room.rules;
+  const variant = r.variant || 'hk';
+  const vInfo = VARIANT_INFO[variant] || VARIANT_INFO.hk;
   const [copied, setCopied] = useState(false);
   const [err, setErr] = useState('');
   const link = `${location.origin}${location.pathname}?room=${room.id}`;
@@ -76,7 +79,7 @@ export default function RoomLobby({ state, onLeave }) {
                         {p.isBot ? '🤖 ' : '👤 '}{p.name}
                         {p.id === room.hostId && <span className="ml-2 text-xs bg-yellow-500 text-slate-900 px-1 rounded">房主</span>}
                         {p.id === you.id && <span className="ml-2 text-xs text-emerald-300">(你)</span>}
-                        {!p.connected && <span className="ml-2 text-xs text-red-300">離線</span>}
+                        {!p.connected && <span className="ml-2 text-xs text-red-300">暫離(60s內可重連)</span>}
                       </span>
                       {isHost && p.id !== you.id && (
                         <button onClick={() => call('remove_player', { targetId: p.id })} className="text-xs text-red-300 hover:underline">移除</button>
@@ -102,28 +105,78 @@ export default function RoomLobby({ state, onLeave }) {
         </div>
 
         <div className="bg-black/40 rounded-2xl p-4 sm:p-5 border border-emerald-700/50">
-          <h2 className="text-xl font-bold mb-1">規則設定 {d && <span className="text-xs font-normal text-white/50">（只有房主可修改）</span>}</h2>
-          <p className="text-xs text-emerald-200 mb-2">香港麻雀（廣東牌）</p>
-          <Opt label="花牌"><Choice disabled={d} value={r.flowers} onChange={set('flowers')} options={[[true, '有花（144 張）'], [false, '無花（136 張）']]} /></Opt>
-          <Opt label="起糊番數"><Choice disabled={d} value={r.minFan} onChange={set('minFan')} options={[[0, '0 番雞糊'], [1, '1 番'], [3, '3 番起糊']]} /></Opt>
-          <Opt label="封頂番數"><Choice disabled={d} value={r.maxFan} onChange={set('maxFan')} options={[[8, '8 番'], [10, '10 番'], [13, '13 番爆棚']]} /></Opt>
-          <Opt label="計分方式"><Choice disabled={d} value={r.scoring} onChange={set('scoring')} options={[['half', '半辣上'], ['full', '全辣上'], ['custom', '自訂倍率']]} /></Opt>
-          <Opt label="底分">
-            <input type="number" min={1} disabled={d} value={r.base} onChange={(e) => set('base')(Number(e.target.value))}
-              className="w-20 rounded px-2 py-1 text-slate-900 disabled:opacity-60" />
-            {r.scoring === 'custom' && (
-              <label className="text-sm flex items-center gap-1">每番 ×
-                <input type="number" min={1} max={10} step={0.5} disabled={d} value={r.customMult} onChange={(e) => set('customMult')(Number(e.target.value))}
-                  className="w-16 rounded px-2 py-1 text-slate-900 disabled:opacity-60" />
-              </label>
-            )}
-          </Opt>
-          <Opt label="出銃計法"><Choice disabled={d} value={r.payMode} onChange={set('payMode')} options={[['discarderPays', '出銃包賠'], ['allPay', '三家齊賠']]} /></Opt>
+          <h2 className="text-xl font-bold mb-2">玩法與規則設定 {d && <span className="text-xs font-normal text-white/50">（只有房主可修改）</span>}</h2>
+
+          {/* 四大麻雀玩法切換 */}
+          <div className="grid grid-cols-2 gap-2 mb-3">
+            {Object.values(VARIANT_INFO).map((vi) => (
+              <button
+                key={vi.id}
+                disabled={d}
+                onClick={() => set('variant')(vi.id)}
+                className={`px-3 py-2 rounded-xl text-sm font-bold border text-left transition ${
+                  variant === vi.id
+                    ? 'bg-yellow-400 text-slate-950 border-yellow-300 shadow-md'
+                    : 'bg-white/5 border-white/20 hover:bg-white/10'
+                } ${d && variant !== vi.id ? 'opacity-45' : ''}`}
+              >
+                {vi.short}
+              </button>
+            ))}
+          </div>
+
+          <div className="bg-emerald-950/70 border border-emerald-600/40 rounded-lg px-3 py-2 mb-2 text-xs text-emerald-100 leading-relaxed">
+            <b className="text-yellow-300">{vInfo.name}</b>：{vInfo.desc}
+          </div>
+
+          {/* 香港廣東牌專屬選項 */}
+          {variant === 'hk' && (
+            <>
+              <Opt label="花牌"><Choice disabled={d} value={r.flowers} onChange={set('flowers')} options={[[true, '有花（144 張）'], [false, '無花（136 張）']]} /></Opt>
+              <Opt label="起糊番數"><Choice disabled={d} value={r.minFan} onChange={set('minFan')} options={[[0, '0 番雞糊'], [1, '1 番'], [3, '3 番起糊']]} /></Opt>
+              <Opt label="封頂番數"><Choice disabled={d} value={r.maxFan} onChange={set('maxFan')} options={[[8, '8 番'], [10, '10 番'], [13, '13 番爆棚']]} /></Opt>
+              <Opt label="計分方式"><Choice disabled={d} value={r.scoring} onChange={set('scoring')} options={[['half', '半辣上'], ['full', '全辣上'], ['custom', '自訂倍率']]} /></Opt>
+              <Opt label="底分">
+                <input type="number" min={1} disabled={d} value={r.base} onChange={(e) => set('base')(Number(e.target.value))}
+                  className="w-20 rounded px-2 py-1 text-slate-900 disabled:opacity-60" />
+                {r.scoring === 'custom' && (
+                  <label className="text-sm flex items-center gap-1">每番 ×
+                    <input type="number" min={1} max={10} step={0.5} disabled={d} value={r.customMult} onChange={(e) => set('customMult')(Number(e.target.value))}
+                      className="w-16 rounded px-2 py-1 text-slate-900 disabled:opacity-60" />
+                  </label>
+                )}
+              </Opt>
+              <Opt label="出銃計法"><Choice disabled={d} value={r.payMode} onChange={set('payMode')} options={[['discarderPays', '出銃包賠'], ['allPay', '三家齊賠']]} /></Opt>
+            </>
+          )}
+
+          {/* 日本立直麻雀專屬說明 */}
+          {variant === 'riichi' && (
+            <Opt label="日麻標準">
+              <span className="text-xs text-white/85">25,000 點起 · 1 役起糊 · 14 張王牌（翻寶牌/槓寶牌/裏寶牌）· 捨牌/同巡振聽</span>
+            </Opt>
+          )}
+
+          {/* 台灣 16 張麻將專屬選項 */}
+          {variant === 'tw' && (
+            <>
+              <Opt label="底分 (底)"><Choice disabled={d} value={r.twBase} onChange={set('twBase')} options={[[3, '3 底'], [5, '5 底'], [10, '10 底'], [30, '30 底']]} /></Opt>
+              <Opt label="每台分數"><Choice disabled={d} value={r.twPerTai} onChange={set('twPerTai')} options={[[1, '1 / 台'], [2, '2 / 台'], [5, '5 / 台'], [10, '10 / 台']]} /></Opt>
+            </>
+          )}
+
+          {/* 美國麻將專屬選項 */}
+          {variant === 'us' && (
+            <Opt label="Charleston">
+              <Choice disabled={d} value={r.charleston} onChange={set('charleston')} options={[[true, '開啟換三張'], [false, '跳過換三張']]} />
+            </Opt>
+          )}
+
           <Opt label="圈數"><Choice disabled={d} value={r.rounds} onChange={set('rounds')} options={[[1, '東風戰 1 圈'], [2, '半莊 2 圈'], [4, '全莊 4 圈']]} /></Opt>
           <Opt label="思考限時"><Choice disabled={d} value={r.timeLimit} onChange={set('timeLimit')} options={[[15, '15 秒'], [30, '30 秒'], [60, '60 秒'], [0, '無限時']]} /></Opt>
-          <p className="text-[11px] text-white/50 mt-3 leading-relaxed">
-            自摸：三家各付 1 份。出銃包賠：出銃者獨付 3 份；三家齊賠：三家各付 1 份。
-            半辣上：0-4 番逐番加倍，5 番起每番 ×1.5 / ×1.33 交替；全辣上：每番加倍。
+
+          <p className="text-[11px] text-white/55 mt-3 leading-relaxed">
+            斷線保護：玩家中離時立即由策略 AI 自動接管代打；60 秒內重開連結可回到原座位，超過 60 秒將由 AI 接手到底並於重開時建立新局。
           </p>
         </div>
       </div>

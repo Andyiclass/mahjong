@@ -179,10 +179,10 @@ function StandingTile3D({ w = 18.5, depth = 10, tall = 27 }) {
 /**
  * 日麻風格牌河（河 / 捨牌）：
  * - 每行固定 6 隻，由該玩家視角的「左至右」排列
- * - 第 1 行最貼近中央風圈盤，第 2、3 行依序向該玩家座位方向外推（超過 18 隻則於第 3 行向右延伸）
- * - 每隻牌皆正立面向打出該牌的玩家自己
+ * - 第 1 行最貼近中央風圈盤，第 2、3 行依序向該玩家座位方向外推
+ * - 每隻牌皆正立面向打出該牌的玩家自己；日麻「立直宣言牌」會依實規橫放 90°！
  */
-function RiichiRiver3D({ tiles, isLastSeat }) {
+function RiichiRiver3D({ tiles, isLastSeat, riichiIdx = -1, hasRiichiStick = false }) {
   const row1 = tiles.slice(0, 6);
   const row2 = tiles.slice(6, 12);
   const row3 = tiles.slice(12);
@@ -194,16 +194,37 @@ function RiichiRiver3D({ tiles, isLastSeat }) {
       style={{
         left: '50%',
         top: '50%',
-        // 6 隻寬 = 6 * 21 + 5 * 1.5 = 133.5px -> 左起 -66.75px，確保四家牌河構成標準日麻「井」字不重疊
         transform: 'translate(-66.75px, 69px)',
       }}
     >
+      {/* 日麻 1000 點立直棒（置於中央風圈盤與第 1 列牌河之間） */}
+      {hasRiichiStick && (
+        <div
+          className="absolute left-1/2 -top-[6px] -translate-x-1/2 w-[54px] h-[5px] rounded-full bg-[#faf6eb] border border-slate-300 flex items-center justify-center shadow"
+          style={{ transform: 'translate(-50%, 0) translateZ(2px)' }}
+        >
+          <span className="w-[4.5px] h-[4.5px] rounded-full bg-red-600 block" />
+        </div>
+      )}
       {rows.map((row, rIdx) => (
-        <div key={rIdx} className="p3d flex flex-row gap-[1.5px] h-[29px]">
+        <div key={rIdx} className="p3d flex flex-row items-center gap-[1.5px] h-[29px]">
           {row.map((t, cIdx) => {
             const globalIdx = rIdx === 0 ? cIdx : rIdx === 1 ? 6 + cIdx : 12 + cIdx;
             const isLatest = isLastSeat && globalIdx === tiles.length - 1;
-            return (
+            const isRiichiTile = globalIdx === riichiIdx;
+            return isRiichiTile ? (
+              <div key={globalIdx} className="p3d flex items-center justify-center" style={{ width: 29, height: 29 }}>
+                <FlatTile3D
+                  t={t}
+                  w={21}
+                  h={29}
+                  d={10.5}
+                  z={isLatest ? 2 : 0}
+                  rotateZ={90}
+                  highlight={isLatest}
+                />
+              </div>
+            ) : (
               <FlatTile3D
                 key={globalIdx}
                 t={t}
@@ -227,11 +248,13 @@ function RiichiRiver3D({ tiles, isLastSeat }) {
  */
 function Wall3D({ wallSeat, wallState, quadrant }) {
   if (!wallState) return null;
-  const { stacksPerWall: S, walls, startStack, frontStack, backStack } = wallState;
+  const { stacksPerWall: S, walls, startStack, frontStack, backStack, doraRevealed = [] } = wallState;
   const heights = walls[wallSeat] || [];
   const base = ((4 - wallSeat) % 4) * S;
+  const doraMap = new Map(doraRevealed.map((d) => [d.stack, d.tile]));
 
-  const tw = 17.2;
+  // 美麻每牆 19 棟略縮寬度確保四角完美貼合
+  const tw = S >= 19 ? 16.2 : 17.2;
   const th = 23.5;
   const td = 9.5;
 
@@ -293,18 +316,19 @@ function Wall3D({ wallSeat, wallState, quadrant }) {
                 </div>
               )}
 
-              {/* 上層麻雀 (第 2 層, 直接垂直疊於第 1 層正上方 z = td + 0.8) */}
+              {/* 上層麻雀 (第 2 層, 日麻王牌寶牌指示牌直接翻開朝上！) */}
               {h === 2 && (
                 <div className="p3d absolute inset-0">
                   <FlatTile3D
-                    t="back"
-                    faceDown
+                    t={doraMap.get(ringIdx) || 'back'}
+                    faceDown={!doraMap.has(ringIdx)}
                     w={tw}
                     h={th}
                     d={td}
                     z={td + 0.8}
                     shadow={false}
-                    highlight={isFront || isBack}
+                    highlight={isFront || isBack || doraMap.has(ringIdx)}
+                    title={doraMap.has(ringIdx) ? `寶牌指示牌：${tileName(doraMap.get(ringIdx))}` : undefined}
                   />
                 </div>
               )}
@@ -385,15 +409,17 @@ function PlayerMeldsAndHand3D({ p, ownerSeat, isMe, ended }) {
         </div>
       )}
 
-      {/* 對手手牌：對局中為 3D 直立暗牌（立牌），結算時平放攤牌 */}
+      {/* 對手手牌：對局中為 3D 直立暗牌（立牌，自動適配 13 張或台麻 16 張），結算時平放攤牌 */}
       {!isMe && (
         <div
-          className="p3d absolute flex flex-row items-center gap-[1.5px]"
-          style={{ left: '50%', top: '50%', transform: 'translate(-155px, 252px)' }}
+          className="p3d absolute flex flex-row items-center gap-[1.3px]"
+          style={{ left: '50%', top: '50%', transform: `translate(${p.handCount >= 15 ? -166 : -155}px, 252px)` }}
         >
           {ended && p.hand
-            ? p.hand.map((t, i) => <FlatTile3D key={i} t={t} w={18.5} h={25.5} d={9.5} />)
-            : Array.from({ length: p.handCount }).map((_, i) => <StandingTile3D key={i} />)}
+            ? p.hand.map((t, i) => <FlatTile3D key={i} t={t} w={p.hand.length >= 15 ? 16 : 18.5} h={p.hand.length >= 15 ? 22.5 : 25.5} d={9.5} />)
+            : Array.from({ length: p.handCount }).map((_, i) => (
+                <StandingTile3D key={i} w={p.handCount >= 15 ? 16 : 18.5} />
+              ))}
         </div>
       )}
     </>
@@ -604,8 +630,13 @@ export default function Board3D({ g, room, seat, secs, cam, onCamChange }) {
               className="p3d absolute inset-0 pointer-events-none"
               style={{ transform: `rotateZ(${-90 * k}deg)` }}
             >
-              {/* 日麻四向牌河：每行 6 隻、面向該位玩家自己 */}
-              <RiichiRiver3D tiles={p.discards} isLastSeat={lastDiscardSeat === absSeat} />
+              {/* 日麻四向牌河：每行 6 隻、面向該位玩家自己（支援立直橫牌與立直棒） */}
+              <RiichiRiver3D
+                tiles={p.discards}
+                isLastSeat={lastDiscardSeat === absSeat}
+                riichiIdx={p.riichiDiscardIdx}
+                hasRiichiStick={p.riichi}
+              />
 
               {/* 該家門前雙層 3D 牌牆 */}
               <Wall3D wallSeat={absSeat} wallState={ws} quadrant={k} />

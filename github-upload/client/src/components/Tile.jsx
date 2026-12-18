@@ -12,6 +12,7 @@ const SERIF = '"KaiTi", "BiauKai", "DFKai-SB", "STKaiti", "Noto Serif TC", "PMin
 
 export function tileName(t) {
   if (!t || t === 'back') return '';
+  if (t === '1j') return '百搭(Joker)';
   const n = Number(t[0]);
   switch (t[1]) {
     case 'm': return NUM[n - 1] + '萬';
@@ -219,7 +220,33 @@ function FlowerSuit({ n }) {
   );
 }
 
+function JokerSuit() {
+  return (
+    <g style={{ fontFamily: SERIF }}>
+      <rect x={10} y={10} width={80} height={120} rx={8} fill="none" stroke="#7c3aed" strokeWidth={3.5} strokeDasharray="6 3" />
+      <text x={50} y={32} textAnchor="middle" fontSize={18} fontWeight={900} fill="#7c3aed" style={{ fontFamily: 'system-ui, sans-serif' }}>
+        JOKER
+      </text>
+      {/* 五角星與百搭字樣 */}
+      <polygon
+        points="50,40 56,56 73,56 59,66 64,82 50,72 36,82 41,66 27,56 44,56"
+        fill={GOLD}
+        stroke={RED}
+        strokeWidth={2}
+      />
+      <text x={50} y={115} textAnchor="middle" fontSize={28} fontWeight={900} fill={RED}>百搭</text>
+    </g>
+  );
+}
+
 export function FaceSvg({ t }) {
+  if (t === '1j') {
+    return (
+      <svg viewBox="0 0 100 140" className="w-full h-full p-[1px] pointer-events-none">
+        <JokerSuit />
+      </svg>
+    );
+  }
   const n = Number(t[0]);
   const s = t[1];
   return (
