@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildWall, counts } from '../src/tiles.js';
+import { buildWall, shuffle, counts } from '../src/tiles.js';
 import { isWinningShape } from '../src/hand.js';
 import { scoreHand, fanUnit } from '../src/scoring.js';
+import { scoreRiichi, scoreTaiwan, scoreAmerican } from '../src/variants.js';
 import { Match } from '../src/game.js';
+import { Room } from '../src/room.js';
 import { botAct } from '../src/ai.js';
 
 const T = (s) => s.trim().split(/\s+/);
@@ -200,4 +202,171 @@ test('full interactive-dice bot match completes cleanly', () => {
     assert.ok(++steps < 200000);
   }
   assert.ok(m.over);
+});
+
+test('shuffle randomness: zero clumping bias across 600 walls', () => {
+  // 理論上 144 張牌中（34種×4張 + 8單張花），相鄰兩張完全相同的機率為 (34 * 4 * 3) / (144 * 143) ≈ 0.0198
+  let adjSame = 0;
+  let totalPairs = 0;
+  for (let k = 0; k < 600; k++) {
+    const w = shuffle(buildWall(true));
+    for (let i = 0; i < w.length - 1; i++) {
+      if (w[i] === w[i + 1]) adjSame++;
+      totalPairs++;
+    }
+  }
+  const rate = adjSame / totalPairs;
+  assert.ok(rate > 0.014 && rate < 0.026, `unexpected adjacent duplicate rate: ${rate}`);
+});
+
+test('Japanese Riichi: yaku required (dora alone cannot win), chiitoitsu, furiten', () => {
+  // 無役（副露後無役牌、含么九非斷么）即使有寶牌亦不可胡
+  const noYaku = scoreRiichi({
+    concealed: T('2m 3m 4m 7p 8p 9p 1s 1s 2z 2z 2z'),
+    melds: [{ type: 'chow', tiles: T('1m 2m 3m') }],
+    winTile: '4m',
+    selfDraw: false,
+    seatWind: 0,
+    roundWind: 0,
+    doraIndicators: ['1m'],
+  });
+  assert.equal(noYaku, null);
+
+  // 立直 + 斷么九 + 平和 + 寶牌
+  const riichiWin = scoreRiichi({
+    concealed: T('2m 3m 4m 5m 6m 7m 3p 4p 5p 6s 7s 8s 4s 4s'),
+    melds: [],
+    winTile: '2m',
+    selfDraw: false,
+    seatWind: 1,
+    roundWind: 0,
+    doraIndicators: ['3s'], // 寶牌 4s x2
+    uraIndicators: ['1m'],  // 裏寶牌 2m x1
+    flags: { riichi: true, ippatsu: true },
+  });
+  assert.ok(riichiWin.fan >= 7);
+
+  // 振聽測試：自己打過待牌則不可榮和，僅可自摸
+  const m = new Match({ variant: 'riichi', rounds: 1 });
+  const h = m.startHand();
+  h.p[1].hand = T('2m 3m 4m 5m 6m 7m 3p 4p 5p 6s 7s 4s 4s'); // 聽 5s, 8s (斷么平和)
+  h.p[1].allDiscarded = ['5s']; // 曾打過 5s -> 捨牌振聽！
+  h.p[0].hand = T('8s 1z 1z 2z 2z 3z 3z 4z 4z 5z 5z 6z 6z 7z');
+  h.turn = 0; h.phase = 'discard'; h.claim = null; h.lastDraw = '8s';
+  h.discard(0, '8s');
+  assert.ok(!h.claim?.opts?.[1]?.actions?.includes('hu'), 'furiten seat must not be offered Ron');
+});
+
+test('Taiwanese 16-tile: 17-tile 5-meld win, 門清一摸三, 嚦咕嚦咕', () => {
+  const m = new Match({ variant: 'tw', rounds: 1 });
+  const h = m.startHand();
+  for (let s = 0; s < 4; s++) {
+    assert.equal(h.p[s].hand.length, s === h.dealer ? 17 : 16);
+  }
+  const tw = scoreTaiwan({
+    concealed: T('1m 2m 3m 4m 5m 6m 7m 8m 9m 2p 3p 4p 5s 5s 5s 1z 1z'),
+    melds: [],
+    winTile: '3m',
+    selfDraw: true,
+    seatWind: 0,
+    roundWind: 0,
+    dealerStreak: 1,
+    flowers: ['1f'],
+  });
+  assert.ok(tw.items.some((x) => x.name.includes('門清一摸三')));
+  assert.ok(tw.items.some((x) => x.name === '連1拉1'));
+
+  const ligu = scoreTaiwan({
+    concealed: T('1m 1m 3m 3m 5m 5m 7m 7m 2p 2p 4p 4p 6p 6p 5z 5z 5z'),
+    melds: [],
+    winTile: '5z',
+    selfDraw: false,
+    seatWind: 1,
+    roundWind: 0,
+    flowers: [],
+  });
+  assert.ok(ligu.items.some((x) => x.name === '嚦咕嚦咕'));
+});
+
+test('American 152-tile: Jokers in pungs (forbidden in pairs) & all 4 variants full bot games', () => {
+  assert.equal(buildWall(true, true).length, 152);
+  // 2468 Evens with Jokers + Flower pair
+  const usOk = scoreAmerican({
+    concealed: T('2m 2m 1j 4p 4p 1j 6s 8s 8s 8s 1f 3f 6m 6m'), // wait: 6s single fails
+    melds: [],
+  });
+  assert.equal(usOk, null);
+
+  const usWin = scoreAmerican({
+    concealed: T('2m 2m 1j 4p 4p 1j 8s 8s 8s 1f 3f'),
+    melds: [{ type: 'pung', tiles: T('6m 6m 1j') }],
+    selfDraw: true,
+  });
+  assert.ok(usWin && usWin.items.some((x) => x.name.includes('2468')));
+
+  // Pair CANNOT use a Joker in NMJL rules!
+  const jokerPairIllegal = scoreAmerican({
+    concealed: T('2m 2m 2m 4p 4p 4p 6s 6s 6s 8m 8m 8m 1f 1j'),
+    melds: [],
+    selfDraw: true,
+  });
+  assert.equal(jokerPairIllegal, null);
+
+  // Full bot matches across Riichi, Taiwan 16-tile, and US 152-tile (with Charleston)
+  for (const variant of ['riichi', 'tw', 'us']) {
+    const m = new Match({ variant, rounds: 1 }, { interactiveDice: true });
+    let h = m.startHand();
+    let steps = 0;
+    while (h.phase !== 'end') {
+      assert.ok([0, 1, 2, 3].some((s) => botAct(h, s)));
+      assert.ok(++steps < 10000);
+    }
+    assert.equal(h.phase, 'end');
+  }
+});
+
+test('Room: 60s disconnect window + AI takeover + 30s inter-hand auto-leave', () => {
+  const emitted = [];
+  const fakeIo = { to: (sid) => ({ emit: (ev, data) => emitted.push({ sid, ev, data }) }) };
+  const room = new Room('TEST', fakeIo);
+  room.join('p1', 'Host', 's1');
+  room.join('p2', 'Guest', 's2');
+  room.addBot();
+  room.addBot();
+  room.start('p1');
+
+  // Guest disconnects -> within 60s can reconnect to exact same seat
+  const p2Seat = room.byId('p2').seat;
+  room.setConnected('p2', false);
+  assert.equal(room.byId('p2').connected, false);
+  room.join('p2', 'Guest', 's2b');
+  assert.equal(room.byId('p2').connected, true);
+  assert.equal(room.byId('p2').seat, p2Seat);
+
+  // Guest disconnects for > 60s -> rejected with expired=true and converted to AI bot
+  room.setConnected('p2', false);
+  room.clearExpireTimer('p2'); // clear real 60s timer for unit test exit
+  room.byId('p2').disconnectedAt = Date.now() - 61_000;
+  assert.throws(
+    () => room.join('p2', 'Guest', 's2c'),
+    (err) => err.expired === true
+  );
+  assert.equal(room.bySeat(p2Seat).isBot, true);
+
+  // Add a 3rd test scenario: inter-hand 30s timeout auto-leaves unready human and advances ready human
+  const room2 = new Room('TST2', fakeIo);
+  room2.join('h1', 'ReadyPlayer', 'sh1');
+  room2.join('h2', 'AFKPlayer', 'sh2');
+  room2.addBot();
+  room2.addBot();
+  room2.start('h1');
+  room2.match.hand.exhaust(); // end hand 1
+  room2.markReady(room2.byId('h1').seat);
+  assert.equal(room2.match.handNo, 1); // waiting on h2
+  room2.handleNextHandTimeout();
+  clearTimeout(room2.timer);
+  clearTimeout(room2.botTimer);
+  assert.ok(emitted.some((e) => e.sid === 'sh2' && e.ev === 'auto_left'));
+  assert.equal(room2.byId('h2'), undefined); // converted to bot
+  assert.equal(room2.match.handNo, 2); // ReadyPlayer advanced to Hand 2!
 });
