@@ -3,12 +3,13 @@ const Z = ['東', '南', '西', '北', '中', '發', '白'];
 const F = ['春', '夏', '秋', '冬', '梅', '蘭', '菊', '竹'];
 export const WIND = ['東', '南', '西', '北'];
 
-const BLUE = '#1e3a8a';
-const GREEN = '#15803d';
-const RED = '#dc2626';
-const INK = '#0f172a';
+const BLUE = '#16337e';
+const GREEN = '#127838';
+const RED = '#d01c1c';
+const INK = '#0b1324';
 const GOLD = '#d97706';
-const SERIF = '"KaiTi", "BiauKai", "DFKai-SB", "STKaiti", "Noto Serif TC", "PMingLiU", Georgia, serif';
+// 選用筆畫粗壯清晰的高對比黑體/圓體字型族，避免細明體/標楷體在小尺寸斷筆模糊
+const CJK_BOLD = '"Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang HK", "PingFang TC", "Noto Sans TC", "Heiti TC", system-ui, sans-serif';
 
 export function tileName(t) {
   if (!t || t === 'back') return '';
@@ -25,136 +26,128 @@ export function tileName(t) {
 }
 
 const SIZES = {
-  xs: 'w-[20px] h-[28px] rounded-[3px] sm:w-[24px] sm:h-[33px] sm:rounded-[4px]',
-  sm: 'w-[26px] h-[36px] rounded-[4px] sm:w-[30px] sm:h-[42px] sm:rounded-[5px]',
-  md: 'w-[32px] h-[44px] rounded-[5px] sm:w-[38px] sm:h-[53px] sm:rounded-[6px]',
-  lg: 'w-[36px] h-[50px] rounded-[5px] sm:w-[46px] sm:h-[64px] sm:rounded-[7px] lg:w-[54px] lg:h-[75px]',
+  xs: 'w-[22px] h-[31px] rounded-[3px] sm:w-[26px] sm:h-[36px] sm:rounded-[4px]',
+  sm: 'w-[28px] h-[39px] rounded-[4px] sm:w-[32px] sm:h-[45px] sm:rounded-[5px]',
+  md: 'w-[34px] h-[48px] rounded-[5px] sm:w-[40px] sm:h-[56px] sm:rounded-[6px]',
+  lg: 'w-[38px] h-[53px] rounded-[5px] sm:w-[48px] sm:h-[67px] sm:rounded-[7px] lg:w-[56px] lg:h-[78px]',
+  // 手牌自適應尺寸：在任何手機橫直屏與電腦皆自動縮放填滿不裁切！
+  hand: 'flex-1 min-w-0 max-w-[42px] sm:max-w-[50px] lg:max-w-[58px] aspect-[5/7] rounded-[5px] sm:rounded-[7px]',
+  hand16: 'flex-1 min-w-0 max-w-[34px] sm:max-w-[42px] lg:max-w-[49px] aspect-[5/7] rounded-[4px] sm:rounded-[6px]',
 };
 
-// 筒子圓餅圖案
+// 高清筒子圓餅圖案（加粗內白環對比度）
 function Pin({ cx, cy, r, color }) {
   return (
     <g>
       <circle cx={cx} cy={cy} r={r} fill={color} />
-      <circle cx={cx} cy={cy} r={r * 0.62} fill="none" stroke="#fffdf7" strokeWidth={Math.max(1.8, r * 0.2)} />
-      <circle cx={cx} cy={cy} r={r * 0.17} fill="#fffdf7" />
+      <circle cx={cx} cy={cy} r={r * 0.58} fill="none" stroke="#ffffff" strokeWidth={Math.max(2.4, r * 0.23)} />
+      <circle cx={cx} cy={cy} r={r * 0.19} fill="#ffffff" />
     </g>
   );
 }
 
 const PIN_LAYOUTS = {
-  2: [[50, 38, 22, GREEN], [50, 102, 22, BLUE]],
-  3: [[26, 29, 17.5, BLUE], [50, 70, 17.5, RED], [74, 111, 17.5, GREEN]],
-  4: [[30, 38, 18.5, BLUE], [70, 38, 18.5, GREEN], [30, 102, 18.5, GREEN], [70, 102, 18.5, BLUE]],
-  5: [[28, 34, 16, BLUE], [72, 34, 16, GREEN], [50, 70, 16.5, RED], [28, 106, 16, GREEN], [72, 106, 16, BLUE]],
+  2: [[50, 36, 24, GREEN], [50, 104, 24, BLUE]],
+  3: [[24, 27, 19, BLUE], [50, 70, 19, RED], [76, 113, 19, GREEN]],
+  4: [[29, 36, 20, BLUE], [71, 36, 20, GREEN], [29, 104, 20, GREEN], [71, 104, 20, BLUE]],
+  5: [[27, 32, 17.5, BLUE], [73, 32, 17.5, GREEN], [50, 70, 18, RED], [27, 108, 17.5, GREEN], [73, 108, 17.5, BLUE]],
   6: [
-    [31, 31, 15.5, GREEN], [69, 31, 15.5, GREEN],
-    [31, 79, 15.5, RED], [69, 79, 15.5, RED], [31, 111, 15.5, RED], [69, 111, 15.5, RED],
+    [30, 29, 17, GREEN], [70, 29, 17, GREEN],
+    [30, 78, 17, RED], [70, 78, 17, RED], [30, 113, 17, RED], [70, 113, 17, RED],
   ],
   7: [
-    [23, 24, 13.5, GREEN], [50, 36, 13.5, GREEN], [77, 48, 13.5, GREEN],
-    [31, 83, 14, RED], [69, 83, 14, RED], [31, 114, 14, RED], [69, 114, 14, RED],
+    [21, 22, 14.8, GREEN], [50, 35, 14.8, GREEN], [79, 48, 14.8, GREEN],
+    [30, 84, 15.5, RED], [70, 84, 15.5, RED], [30, 117, 15.5, RED], [70, 117, 15.5, RED],
   ],
   8: [
-    [32, 24, 13.2, BLUE], [68, 24, 13.2, BLUE],
-    [32, 55, 13.2, BLUE], [68, 55, 13.2, BLUE],
-    [32, 85, 13.2, BLUE], [68, 85, 13.2, BLUE],
-    [32, 116, 13.2, BLUE], [68, 116, 13.2, BLUE],
+    [30, 22, 14.6, BLUE], [70, 22, 14.6, BLUE],
+    [30, 54, 14.6, BLUE], [70, 54, 14.6, BLUE],
+    [30, 86, 14.6, BLUE], [70, 86, 14.6, BLUE],
+    [30, 118, 14.6, BLUE], [70, 118, 14.6, BLUE],
   ],
   9: [
-    [23, 27, 13, BLUE], [50, 27, 13, BLUE], [77, 27, 13, BLUE],
-    [23, 70, 13, RED], [50, 70, 13, RED], [77, 70, 13, RED],
-    [23, 113, 13, GREEN], [50, 113, 13, GREEN], [77, 113, 13, GREEN],
+    [21, 24, 14.5, BLUE], [50, 24, 14.5, BLUE], [79, 24, 14.5, BLUE],
+    [21, 70, 14.5, RED], [50, 70, 14.5, RED], [79, 70, 14.5, RED],
+    [21, 116, 14.5, GREEN], [50, 116, 14.5, GREEN], [79, 116, 14.5, GREEN],
   ],
 };
 
 function PinSuit({ n }) {
   if (n === 1) {
-    // 一筒（大餅）：多層雕花圓盤
     return (
       <g>
-        <circle cx={50} cy={70} r={39} fill={BLUE} />
-        <circle cx={50} cy={70} r={32} fill="none" stroke="#fffdf7" strokeWidth={3.5} strokeDasharray="5 3.5" />
-        <circle cx={50} cy={70} r={25.5} fill={GREEN} />
-        <circle cx={50} cy={70} r={17.5} fill={RED} />
-        <circle cx={50} cy={70} r={10.5} fill="none" stroke="#fffdf7" strokeWidth={3} />
-        <circle cx={50} cy={70} r={5} fill={GOLD} />
+        <circle cx={50} cy={70} r={41} fill={BLUE} />
+        <circle cx={50} cy={70} r={33.5} fill="none" stroke="#ffffff" strokeWidth={4} strokeDasharray="6 3.5" />
+        <circle cx={50} cy={70} r={26.5} fill={GREEN} />
+        <circle cx={50} cy={70} r={18.5} fill={RED} />
+        <circle cx={50} cy={70} r={11} fill="none" stroke="#ffffff" strokeWidth={3.5} />
+        <circle cx={50} cy={70} r={5.5} fill={GOLD} />
       </g>
     );
   }
   return <g>{PIN_LAYOUTS[n].map(([cx, cy, r, c], i) => <Pin key={i} cx={cx} cy={cy} r={r} color={c} />)}</g>;
 }
 
-// 索子竹節條形圖案
+// 高清索子竹節圖案（加粗柱身與中段白節）
 function Stick({ cx, cy, len, w, color, angle = 0 }) {
   const hw = w / 2;
   const hl = len / 2;
   return (
     <g transform={angle ? `rotate(${angle} ${cx} ${cy})` : undefined}>
       <rect x={cx - hw} y={cy - hl} width={w} height={len} rx={hw} fill={color} />
-      {/* 兩端竹節加粗頭 */}
-      <ellipse cx={cx} cy={cy - hl + hw * 0.65} rx={hw * 1.12} ry={hw * 0.55} fill={color} />
-      <ellipse cx={cx} cy={cy + hl - hw * 0.65} rx={hw * 1.12} ry={hw * 0.55} fill={color} />
-      {/* 中線雕槽與竹節橫紋 */}
-      <line x1={cx} y1={cy - hl + 4} x2={cx} y2={cy + hl - 4} stroke="#fffdf7" strokeWidth={Math.max(1.5, w * 0.14)} strokeOpacity="0.65" strokeLinecap="round" />
-      <line x1={cx - hw + 1.5} y1={cy} x2={cx + hw - 1.5} y2={cy} stroke="#fffdf7" strokeWidth={2.2} strokeLinecap="round" />
+      <ellipse cx={cx} cy={cy - hl + hw * 0.65} rx={hw * 1.14} ry={hw * 0.58} fill={color} />
+      <ellipse cx={cx} cy={cy + hl - hw * 0.65} rx={hw * 1.14} ry={hw * 0.58} fill={color} />
+      <line x1={cx} y1={cy - hl + 4} x2={cx} y2={cy + hl - 4} stroke="#ffffff" strokeWidth={Math.max(2, w * 0.16)} strokeOpacity="0.72" strokeLinecap="round" />
+      <line x1={cx - hw + 1} y1={cy} x2={cx + hw - 1} y2={cy} stroke="#ffffff" strokeWidth={3} strokeLinecap="round" />
     </g>
   );
 }
 
-// 一索（么雞 / 雀鳥）
 function BirdOneSou() {
   return (
     <g>
-      {/* 尾羽 */}
-      <path d="M44 96 L24 126 L36 126 L49 101 Z" fill={GREEN} />
-      <path d="M50 97 L47 129 L57 129 L55 98 Z" fill={RED} />
-      <path d="M55 96 L67 126 L78 124 L60 95 Z" fill={GREEN} />
-      {/* 棲枝 */}
-      <rect x={18} y={96} width={64} height={6.5} rx={3.2} fill={GOLD} />
-      {/* 身體與胸腹 */}
-      <ellipse cx={50} cy={69} rx={21} ry={25} fill={GREEN} />
-      <path d="M35 62 Q52 54 67 68 Q62 88 42 86 Z" fill={RED} />
-      <path d="M39 66 Q52 60 63 71 Q59 83 45 81 Z" fill={GOLD} />
-      {/* 頸與頭 */}
-      <circle cx={46} cy={38} r={14.5} fill={GREEN} />
-      {/* 紅冠 */}
-      <path d="M37 26 Q42 12 50 22 Q56 13 58 26 Z" fill={RED} />
-      {/* 鳥喙 */}
-      <polygon points="32,37 20,42 33,44" fill={GOLD} />
-      {/* 眼睛 */}
-      <circle cx={43} cy={36} r={4} fill="#fffdf7" />
-      <circle cx={42.5} cy={36} r={2} fill={INK} />
+      <path d="M44 96 L21 128 L35 128 L49 101 Z" fill={GREEN} />
+      <path d="M50 97 L46 131 L58 131 L55 98 Z" fill={RED} />
+      <path d="M55 96 L68 128 L80 126 L60 95 Z" fill={GREEN} />
+      <rect x={15} y={96} width={70} height={7.5} rx={3.6} fill={GOLD} />
+      <ellipse cx={50} cy={68} rx={23} ry={26} fill={GREEN} />
+      <path d="M33 61 Q52 52 69 67 Q64 89 41 87 Z" fill={RED} />
+      <path d="M38 65 Q52 59 64 70 Q60 84 44 82 Z" fill={GOLD} />
+      <circle cx={45} cy={36} r={15.5} fill={GREEN} />
+      <path d="M35 24 Q41 9 50 20 Q57 10 59 24 Z" fill={RED} />
+      <polygon points="30,35 17,41 31,43" fill={GOLD} />
+      <circle cx={42} cy={34} r={4.5} fill="#ffffff" />
+      <circle cx={41.5} cy={34} r={2.3} fill={INK} />
     </g>
   );
 }
 
 const SOU_LAYOUTS = {
-  2: [[50, 39, 44, 15.5, GREEN, 0], [50, 101, 44, 15.5, GREEN, 0]],
-  3: [[50, 39, 43, 15, GREEN, 0], [31, 101, 43, 15, GREEN, 0], [69, 101, 43, 15, GREEN, 0]],
-  4: [[32, 39, 44, 14.5, GREEN, 0], [68, 39, 44, 14.5, GREEN, 0], [32, 101, 44, 14.5, GREEN, 0], [68, 101, 44, 14.5, GREEN, 0]],
+  2: [[50, 38, 48, 17.5, GREEN, 0], [50, 102, 48, 17.5, GREEN, 0]],
+  3: [[50, 38, 46, 16.5, GREEN, 0], [29, 102, 46, 16.5, GREEN, 0], [71, 102, 46, 16.5, GREEN, 0]],
+  4: [[30, 38, 48, 16, GREEN, 0], [70, 38, 48, 16, GREEN, 0], [30, 102, 48, 16, GREEN, 0], [70, 102, 48, 16, GREEN, 0]],
   5: [
-    [24, 39, 43, 13, GREEN, 0], [76, 39, 43, 13, GREEN, 0],
-    [50, 70, 46, 13.5, RED, 0],
-    [24, 101, 43, 13, GREEN, 0], [76, 101, 43, 13, GREEN, 0],
+    [22, 38, 46, 14.5, GREEN, 0], [78, 38, 46, 14.5, GREEN, 0],
+    [50, 70, 50, 15, RED, 0],
+    [22, 102, 46, 14.5, GREEN, 0], [78, 102, 46, 14.5, GREEN, 0],
   ],
   6: [
-    [24, 39, 44, 13, GREEN, 0], [50, 39, 44, 13, GREEN, 0], [76, 39, 44, 13, GREEN, 0],
-    [24, 101, 44, 13, GREEN, 0], [50, 101, 44, 13, GREEN, 0], [76, 101, 44, 13, GREEN, 0],
+    [22, 38, 48, 14.8, GREEN, 0], [50, 38, 48, 14.8, GREEN, 0], [78, 38, 48, 14.8, GREEN, 0],
+    [22, 102, 48, 14.8, GREEN, 0], [50, 102, 48, 14.8, GREEN, 0], [78, 102, 48, 14.8, GREEN, 0],
   ],
   7: [
-    [50, 26, 32, 13, RED, 0],
-    [24, 68, 33, 13, GREEN, 0], [50, 68, 33, 13, BLUE, 0], [76, 68, 33, 13, GREEN, 0],
-    [24, 111, 33, 13, GREEN, 0], [50, 111, 33, 13, BLUE, 0], [76, 111, 33, 13, GREEN, 0],
+    [50, 24, 34, 14.5, RED, 0],
+    [22, 68, 36, 14.5, GREEN, 0], [50, 68, 36, 14.5, BLUE, 0], [78, 68, 36, 14.5, GREEN, 0],
+    [22, 113, 36, 14.5, GREEN, 0], [50, 113, 36, 14.5, BLUE, 0], [78, 113, 36, 14.5, GREEN, 0],
   ],
   8: [
-    [20, 39, 42, 12, GREEN, 0], [41, 39, 41, 11.5, GREEN, 20], [59, 39, 41, 11.5, GREEN, -20], [80, 39, 42, 12, GREEN, 0],
-    [20, 101, 42, 12, GREEN, 0], [41, 101, 41, 11.5, GREEN, -20], [59, 101, 41, 11.5, GREEN, 20], [80, 101, 42, 12, GREEN, 0],
+    [18, 38, 46, 13.5, GREEN, 0], [40, 38, 44, 13, GREEN, 20], [60, 38, 44, 13, GREEN, -20], [82, 38, 46, 13.5, GREEN, 0],
+    [18, 102, 46, 13.5, GREEN, 0], [40, 102, 44, 13, GREEN, -20], [60, 102, 44, 13, GREEN, 20], [82, 102, 46, 13.5, GREEN, 0],
   ],
   9: [
-    [24, 27, 33, 12.8, GREEN, 0], [50, 27, 33, 12.8, RED, 0], [76, 27, 33, 12.8, GREEN, 0],
-    [24, 70, 33, 12.8, GREEN, 0], [50, 70, 33, 12.8, RED, 0], [76, 70, 33, 12.8, GREEN, 0],
-    [24, 113, 33, 12.8, GREEN, 0], [50, 113, 33, 12.8, RED, 0], [76, 113, 33, 12.8, GREEN, 0],
+    [22, 25, 36, 14.5, GREEN, 0], [50, 25, 36, 14.5, RED, 0], [78, 25, 36, 14.5, GREEN, 0],
+    [22, 70, 36, 14.5, GREEN, 0], [50, 70, 36, 14.5, RED, 0], [78, 70, 36, 14.5, GREEN, 0],
+    [22, 115, 36, 14.5, GREEN, 0], [50, 115, 36, 14.5, RED, 0], [78, 115, 36, 14.5, GREEN, 0],
   ],
 };
 
@@ -163,78 +156,146 @@ function SouSuit({ n }) {
   return <g>{SOU_LAYOUTS[n].map(([cx, cy, len, w, c, a], i) => <Stick key={i} cx={cx} cy={cy} len={len} w={w} color={c} angle={a} />)}</g>;
 }
 
+// 高清萬子：放大高對比粗黑體數字與「萬」字，加白邊防糊並附左上角精緻阿拉伯數字輔助辨識
 function ManSuit({ n }) {
   return (
-    <g style={{ fontFamily: SERIF }}>
-      <text x={50} y={54} textAnchor="middle" fontSize={48} fontWeight={900} fill={BLUE}>{NUM[n - 1]}</text>
-      <text x={50} y={114} textAnchor="middle" fontSize={50} fontWeight={900} fill={RED}>萬</text>
+    <g style={{ fontFamily: CJK_BOLD }}>
+      <text
+        x={50}
+        y={58}
+        textAnchor="middle"
+        fontSize={58}
+        fontWeight={900}
+        fill={BLUE}
+        stroke="#ffffff"
+        strokeWidth={2.5}
+        paintOrder="stroke fill"
+      >
+        {NUM[n - 1]}
+      </text>
+      <text
+        x={50}
+        y={122}
+        textAnchor="middle"
+        fontSize={54}
+        fontWeight={900}
+        fill={RED}
+        stroke="#ffffff"
+        strokeWidth={2.5}
+        paintOrder="stroke fill"
+      >
+        萬
+      </text>
     </g>
   );
 }
 
 function HonorSuit({ n }) {
   if (n === 7) {
-    // 香港麻雀白板：雙線深藍雕花方框
     return (
       <g>
-        <rect x={16} y={18} width={68} height={104} rx={8} fill="none" stroke={BLUE} strokeWidth={6} />
-        <rect x={25} y={27} width={50} height={86} rx={4} fill="none" stroke={BLUE} strokeWidth={2.5} />
-        <circle cx={25} cy={27} r={3} fill={BLUE} />
-        <circle cx={75} cy={27} r={3} fill={BLUE} />
-        <circle cx={25} cy={113} r={3} fill={BLUE} />
-        <circle cx={75} cy={113} r={3} fill={BLUE} />
+        <rect x={14} y={16} width={72} height={108} rx={9} fill="none" stroke={BLUE} strokeWidth={7.5} />
+        <rect x={24} y={26} width={52} height={88} rx={4} fill="none" stroke={BLUE} strokeWidth={3.2} />
+        <circle cx={24} cy={26} r={3.6} fill={BLUE} />
+        <circle cx={76} cy={26} r={3.6} fill={BLUE} />
+        <circle cx={24} cy={114} r={3.6} fill={BLUE} />
+        <circle cx={76} cy={114} r={3.6} fill={BLUE} />
       </g>
     );
   }
   const color = n === 5 ? RED : n === 6 ? GREEN : INK;
   return (
-    <text x={50} y={94} textAnchor="middle" fontSize={74} fontWeight={900} fill={color} style={{ fontFamily: SERIF }}>
+    <text
+      x={50}
+      y={98}
+      textAnchor="middle"
+      fontSize={78}
+      fontWeight={900}
+      fill={color}
+      stroke="#ffffff"
+      strokeWidth={3}
+      paintOrder="stroke fill"
+      style={{ fontFamily: CJK_BOLD }}
+    >
       {Z[n - 1]}
     </text>
   );
 }
 
+// 高清花牌：上方清晰顯示「1–4 編號 + 梅花小徽章」，主體以超大字號顯示「春夏秋冬/梅蘭菊竹」，遠看近看皆一目了然！
 function FlowerSuit({ n }) {
   const isSeason = n <= 4;
   const idx = ((n - 1) % 4) + 1;
   const mainColor = isSeason ? RED : BLUE;
-  const petalColor = isSeason ? '#ea580c' : '#be185d';
+  const petalColor = isSeason ? '#ea580c' : '#db2777';
   return (
-    <g style={{ fontFamily: SERIF }}>
-      <text x={22} y={36} textAnchor="middle" fontSize={26} fontWeight={900} fill={mainColor}>{idx}</text>
-      <text x={66} y={50} textAnchor="middle" fontSize={42} fontWeight={900} fill={mainColor}>{F[n - 1]}</text>
-      {/* 花卉葉片圖騰 */}
-      <path d="M50 100 Q32 88 28 108 Q42 114 50 100 Z" fill={GREEN} />
-      <path d="M50 100 Q68 88 72 108 Q58 114 50 100 Z" fill={GREEN} />
+    <g style={{ fontFamily: CJK_BOLD }}>
+      {/* 左上大號正花數字 */}
+      <rect x={10} y={10} width={28} height={32} rx={6} fill={mainColor} />
+      <text x={24} y={34} textAnchor="middle" fontSize={24} fontWeight={900} fill="#ffffff">
+        {idx}
+      </text>
+
+      {/* 右上精緻五瓣花章（不遮擋主字） */}
       {[0, 72, 144, 216, 288].map((deg) => (
         <circle
           key={deg}
-          cx={50 + 13 * Math.cos((deg * Math.PI) / 180)}
-          cy={94 + 13 * Math.sin((deg * Math.PI) / 180)}
-          r={8.5}
+          cx={74 + 8.5 * Math.cos((deg * Math.PI) / 180)}
+          cy={26 + 8.5 * Math.sin((deg * Math.PI) / 180)}
+          r={5.8}
           fill={petalColor}
         />
       ))}
-      <circle cx={50} cy={94} r={6} fill={GOLD} />
+      <circle cx={74} cy={26} r={4} fill={GOLD} />
+
+      {/* 中央超大高清花名主字 */}
+      <text
+        x={50}
+        y={108}
+        textAnchor="middle"
+        fontSize={64}
+        fontWeight={900}
+        fill={mainColor}
+        stroke="#ffffff"
+        strokeWidth={3}
+        paintOrder="stroke fill"
+      >
+        {F[n - 1]}
+      </text>
+
+      {/* 底部翠綠雙葉托底 */}
+      <path d="M50 124 Q30 116 22 128 Q38 133 50 124 Z" fill={GREEN} />
+      <path d="M50 124 Q70 116 78 128 Q62 133 50 124 Z" fill={GREEN} />
     </g>
   );
 }
 
 function JokerSuit() {
   return (
-    <g style={{ fontFamily: SERIF }}>
-      <rect x={10} y={10} width={80} height={120} rx={8} fill="none" stroke="#7c3aed" strokeWidth={3.5} strokeDasharray="6 3" />
-      <text x={50} y={32} textAnchor="middle" fontSize={18} fontWeight={900} fill="#7c3aed" style={{ fontFamily: 'system-ui, sans-serif' }}>
+    <g style={{ fontFamily: CJK_BOLD }}>
+      <rect x={9} y={9} width={82} height={122} rx={9} fill="none" stroke="#6d28d9" strokeWidth={4.5} />
+      <text x={50} y={33} textAnchor="middle" fontSize={20} fontWeight={900} fill="#6d28d9">
         JOKER
       </text>
-      {/* 五角星與百搭字樣 */}
       <polygon
-        points="50,40 56,56 73,56 59,66 64,82 50,72 36,82 41,66 27,56 44,56"
+        points="50,39 57,56 75,56 60,67 66,84 50,73 34,84 40,67 25,56 43,56"
         fill={GOLD}
         stroke={RED}
-        strokeWidth={2}
+        strokeWidth={2.5}
       />
-      <text x={50} y={115} textAnchor="middle" fontSize={28} fontWeight={900} fill={RED}>百搭</text>
+      <text
+        x={50}
+        y={119}
+        textAnchor="middle"
+        fontSize={34}
+        fontWeight={900}
+        fill={RED}
+        stroke="#ffffff"
+        strokeWidth={2}
+        paintOrder="stroke fill"
+      >
+        百搭
+      </text>
     </g>
   );
 }
@@ -242,7 +303,12 @@ function JokerSuit() {
 export function FaceSvg({ t }) {
   if (t === '1j') {
     return (
-      <svg viewBox="0 0 100 140" className="w-full h-full p-[1px] pointer-events-none">
+      <svg
+        viewBox="0 0 100 140"
+        shapeRendering="geometricPrecision"
+        textRendering="geometricPrecision"
+        className="w-full h-full p-[0.5px] pointer-events-none"
+      >
         <JokerSuit />
       </svg>
     );
@@ -250,7 +316,12 @@ export function FaceSvg({ t }) {
   const n = Number(t[0]);
   const s = t[1];
   return (
-    <svg viewBox="0 0 100 140" className="w-full h-full p-[1px] pointer-events-none">
+    <svg
+      viewBox="0 0 100 140"
+      shapeRendering="geometricPrecision"
+      textRendering="geometricPrecision"
+      className="w-full h-full p-[0.5px] pointer-events-none"
+    >
       {s === 'p' && <PinSuit n={n} />}
       {s === 's' && <SouSuit n={n} />}
       {s === 'm' && <ManSuit n={n} />}
@@ -261,13 +332,14 @@ export function FaceSvg({ t }) {
 }
 
 export default function Tile({ t, size = 'md', onClick, raised, highlight, dim, className = '', title }) {
-  const base = `${SIZES[size]} flex items-center justify-center select-none shrink-0 transition-transform duration-150 overflow-hidden`;
+  const isFluid = size === 'hand' || size === 'hand16';
+  const base = `${SIZES[size] || SIZES.md} flex items-center justify-center select-none ${isFluid ? '' : 'shrink-0'} transition-transform duration-150 overflow-hidden`;
   if (t === 'back') return <div className={`${base} tile-back ${className}`} />;
   return (
     <div
       title={title || tileName(t)}
       onClick={onClick}
-      className={`${base} tile-face ${onClick ? 'cursor-pointer hover:-translate-y-2' : ''} ${raised ? '-translate-y-2 ring-2 ring-amber-400' : ''} ${highlight ? 'ring-2 ring-yellow-400' : ''} ${dim ? 'opacity-50' : ''} ${className}`}
+      className={`${base} tile-face ${onClick ? 'cursor-pointer hover:-translate-y-2 active:-translate-y-1' : ''} ${raised ? '-translate-y-2.5 ring-2 ring-amber-400 z-10' : ''} ${highlight ? 'ring-2 ring-yellow-400' : ''} ${dim ? 'opacity-45' : ''} ${className}`}
     >
       <FaceSvg t={t} />
     </div>

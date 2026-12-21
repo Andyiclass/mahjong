@@ -132,6 +132,7 @@ export default function RoomLobby({ state, onLeave }) {
           {/* 香港廣東牌專屬選項 */}
           {variant === 'hk' && (
             <>
+              <Opt label="港麻章法"><Choice disabled={d} value={!!r.hkNewStyle} onChange={set('hkNewStyle')} options={[[false, '傳統港麻（舊章）'], [true, '新章港麻（含七對/三色/斷么）']]} /></Opt>
               <Opt label="花牌"><Choice disabled={d} value={r.flowers} onChange={set('flowers')} options={[[true, '有花（144 張）'], [false, '無花（136 張）']]} /></Opt>
               <Opt label="起糊番數"><Choice disabled={d} value={r.minFan} onChange={set('minFan')} options={[[0, '0 番雞糊'], [1, '1 番'], [3, '3 番起糊']]} /></Opt>
               <Opt label="封頂番數"><Choice disabled={d} value={r.maxFan} onChange={set('maxFan')} options={[[8, '8 番'], [10, '10 番'], [13, '13 番爆棚']]} /></Opt>
