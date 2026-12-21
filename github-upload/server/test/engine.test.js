@@ -370,3 +370,91 @@ test('Room: 60s disconnect window + AI takeover + 30s inter-hand auto-leave', ()
   assert.equal(room2.byId('h2'), undefined); // converted to bot
   assert.equal(room2.match.handNo, 2); // ReadyPlayer advanced to Hand 2!
 });
+
+test('Audited scoring completeness: 花么九, 清么九, 海底撈月/河底撈魚, 花上自摸, 門前清, 台麻中洞/清老頭', () => {
+  // 1. 香港牌：花么九 (4番，不重複疊加對對糊 3番) + 門前清 (1番，榮和 1p 故非四暗刻) = 5番
+  const hmy = sc('1m 1m 1m 9m 9m 9m 1p 1p 1p 1z 1z 1z 5z 5z', {
+    win: '1p',
+    selfDraw: false,
+    seatWind: 1,
+    roundWind: 2,
+  });
+  assert.ok(names(hmy).includes('花么九（混么九）'));
+  assert.ok(names(hmy).includes('門前清'));
+  assert.ok(!names(hmy).includes('對對糊'));
+  assert.equal(hmy.fan, 5);
+
+  // 2. 香港牌：清么九 -> 爆棚
+  const qmy = sc('1m 1m 1m 9m 9m 9m 1p 1p 1p 9s 9s 9s 1s 1s', { win: '1s' });
+  assert.ok(qmy.limit);
+  assert.ok(names(qmy).includes('清么九'));
+
+  // 3. 香港牌：海底撈月（自摸最後一張）與 河底撈魚（食銃最後一張）皆有 +1 番
+  const haidiZimo = sc('1m 2m 3m 4m 5m 6m 7p 8p 9p 2s 3s 4s 5s 5s', {
+    win: '4s',
+    selfDraw: true,
+    flags: { lastTile: true },
+  });
+  assert.ok(names(haidiZimo).includes('海底撈月'));
+
+  const hediRon = sc('1m 2m 3m 4m 5m 6m 7p 8p 9p 2s 3s 4s 5s 5s', {
+    win: '4s',
+    selfDraw: false,
+    flags: { lastTile: true },
+  });
+  assert.ok(names(hediRon).some((n) => n.includes('海底撈月')));
+
+  // 4. 香港牌：花上自摸 (+1番) & 八仙過海 (8花直胡爆棚)
+  const flowerWin = sc('1m 2m 3m 4m 5m 6m 7p 8p 9p 2s 3s 4s 5s 5s', {
+    win: '4s',
+    selfDraw: true,
+    flags: { flowerDraw: true },
+  });
+  assert.ok(names(flowerWin).includes('花上自摸'));
+
+  const eightFlowers = scoreHand({
+    concealed: T('1m 3m 5m 7p 9p 2s 4s 6s 8s 1z 2z 3z 4z 5z'), // 非胡牌形亦可直胡八仙過海
+    melds: [],
+    winTile: '5z',
+    selfDraw: true,
+    seatWind: 0,
+    roundWind: 0,
+    flowers: T('1f 2f 3f 4f 5f 6f 7f 8f'),
+    rules: { maxFan: 10, flowers: true },
+  });
+  assert.ok(eightFlowers && eightFlowers.limit && names(eightFlowers).includes('八仙過海'));
+
+  // 5. 日麻：混全帶么九不可把 7m 雀頭誤判為么九
+  const fakeChanta = scoreRiichi({
+    concealed: T('1m 2m 3m 7p 8p 9p 7s 8s 9s 7m 7m'),
+    melds: [{ type: 'chow', tiles: T('1s 2s 3s') }],
+    winTile: '3m',
+    selfDraw: false,
+    seatWind: 1,
+    roundWind: 0,
+  });
+  assert.equal(fakeChanta, null);
+
+  // 6. 台灣 16 張：中洞（嵌張獨聽 1台）與 清老頭（清么九 8台）
+  const twKanchan = scoreTaiwan({
+    concealed: T('1m 2m 3m 4p 5p 6p 7p 8p 9p 2s 3s 4s 6s 8s 2z 2z 7s'),
+    melds: [],
+    winTile: '7s',
+    selfDraw: false,
+    seatWind: 1,
+    roundWind: 0,
+    flowers: ['1f'],
+  });
+  assert.ok(twKanchan.items.some((x) => x.name.includes('中洞')));
+
+  const twChinroutou = scoreTaiwan({
+    concealed: T('1m 1m 1m 9m 9m 9m 1p 1p 1p 9p 9p 9p 1s 1s 1s 9s 9s'),
+    melds: [],
+    winTile: '9s',
+    selfDraw: false,
+    seatWind: 1,
+    roundWind: 0,
+    flowers: [],
+  });
+  assert.ok(twChinroutou.items.some((x) => x.name.includes('清老頭')));
+});
