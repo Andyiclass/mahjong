@@ -2,7 +2,7 @@ import { Match, DEFAULT_RULES, sanitizeRules } from './game.js';
 import { botAct, suggestCharlestonTiles } from './ai.js';
 
 const BOT_NAMES = ['電腦·阿發', '電腦·雀神', '電腦·大三元', '電腦·清一色'];
-const BOT_DELAY = 700;
+const BOT_DELAY = () => 950 + Math.floor(Math.random() * 350);
 const DICE_BOT_DELAY = 1600;
 const DICE_TIME_LIMIT = 12;
 const CHARLESTON_TIME_LIMIT = 25;
@@ -266,7 +266,7 @@ export class Room {
       });
 
       if (aiControlled.length) {
-        const delay = isDice ? DICE_BOT_DELAY : BOT_DELAY;
+        const delay = isDice ? DICE_BOT_DELAY : BOT_DELAY();
         this.botTimer = setTimeout(() => {
           for (const s of aiControlled) { try { botAct(h, s); } catch { /* stale */ } }
           this.afterChange();

@@ -119,19 +119,25 @@ export function scoreRiichi(ctx) {
       const hasHon = idxs.some(isHonor);
       if (suits.size === 1 && !hasHon) yaku.push(['清一色', 6]);
       else if (suits.size === 1 && hasHon) yaku.push(['混一色', 3]);
-      if (flags.lastTile && selfDraw) yaku.push(['海底摸月', 1]);
+      if (flags.lastTile && selfDraw && !flags.kongDraw) yaku.push(['海底摸月', 1]);
       if (flags.lastTile && !selfDraw) yaku.push(['河底撈魚', 1]);
+      if (flags.humanHand && !selfDraw) yaku.push(['人和', 5]);
       candidates.push({ yakuman: 0, items: yaku, fu: 25 });
     }
   }
 
   // 標準 4 面子 + 1 雀頭
   for (const d of decompositions(c)) {
-    const mine = d.melds.map((m) => ({
-      ...m,
-      kong: false,
-      concealed: m.type === 'pung' && !(m.idx === winIdx && !selfDraw),
-    }));
+    const winFitsChow = !selfDraw && d.melds.some((m) => m.type === 'chow' && winIdx >= m.idx && winIdx <= m.idx + 2);
+    let brokeOnePung = false;
+    const mine = d.melds.map((m) => {
+      let isConc = m.type === 'pung';
+      if (isConc && !selfDraw && m.idx === winIdx && !winFitsChow && !brokeOnePung) {
+        isConc = false;
+        brokeOnePung = true;
+      }
+      return { ...m, kong: false, concealed: isConc };
+    });
     const all = [...mine, ...exposed];
     const pair = d.pair;
     const idxs = all.flatMap((m) => (m.type === 'chow' ? [m.idx, m.idx + 1, m.idx + 2] : [m.idx])).concat([pair]);
@@ -219,11 +225,14 @@ export function scoreRiichi(ctx) {
     if (concealedPungs === 3) yaku.push(['三暗刻', 2]);
     if (kongs === 3) yaku.push(['三槓子', 2]);
 
-    // 混老頭 / 純全帶么九 / 混全帶么九
-    const allGroupsHaveTermOrHon = [pair, ...all.map((m) => m.type === 'chow' ? (m.idx % 9 === 0 || m.idx % 9 === 6 ? m.idx : -1) : (isHonor(m.idx) || isTerm(m.idx) ? m.idx : -1))].every((x) => x >= 0 && (isHonor(x) || isTerm(x) || (x < 27 && x % 9 === 6)));
+    // 混老頭（花么九）/ 純全帶么九 / 混全帶么九
+    const pairTermHon = isHonor(pair) || isTerm(pair);
+    const meldsTermHon = all.every((m) =>
+      m.type === 'chow' ? (m.idx % 9 === 0 || m.idx % 9 === 6) : (isHonor(m.idx) || isTerm(m.idx))
+    );
     if (idxs.every((i) => isHonor(i) || isTerm(i))) {
       yaku.push(['混老頭', 2]);
-    } else if (allGroupsHaveTermOrHon && chows.length > 0) {
+    } else if (pairTermHon && meldsTermHon && chows.length > 0) {
       if (!idxs.some(isHonor)) yaku.push(['純全帶么九', menzen ? 3 : 2]);
       else yaku.push(['混全帶么九', menzen ? 2 : 1]);
     }
@@ -235,9 +244,10 @@ export function scoreRiichi(ctx) {
     else if (suits.size === 1 && hasHon) yaku.push(['混一色', menzen ? 3 : 2]);
 
     if (flags.kongDraw && selfDraw) yaku.push(['嶺上開花', 1]);
-    if (flags.lastTile && selfDraw) yaku.push(['海底摸月', 1]);
+    else if (flags.lastTile && selfDraw) yaku.push(['海底摸月', 1]);
     if (flags.lastTile && !selfDraw) yaku.push(['河底撈魚', 1]);
     if (flags.robKong) yaku.push(['搶槓', 1]);
+    if (flags.humanHand && !selfDraw) yaku.push(['人和', 5]);
 
     // 無役不可胡牌（寶牌不算起糊役！）
     if (yaku.length === 0) continue;
@@ -356,17 +366,31 @@ export function scoreTaiwan(ctx) {
   }
   if (flowers.length > 0) {
     const nums = flowers.map((f) => Number(f[0]));
-    const own = nums.filter((n) => (n - 1) % 4 === seatWind).length;
+    const allSeasons = [1, 2, 3, 4].every((n) => nums.includes(n));
+    const allPlants = [5, 6, 7, 8].every((n) => nums.includes(n));
+    if (allSeasons) common.push(['花槓（春夏秋冬）', 2]);
+    if (allPlants) common.push(['花槓（梅蘭菊竹）', 2]);
+    let own = 0;
+    for (const n of nums) {
+      if (allSeasons && n <= 4) continue;
+      if (allPlants && n >= 5) continue;
+      if ((n - 1) % 4 === seatWind) own++;
+    }
     if (own) common.push(['正花', own]);
-    if ([1, 2, 3, 4].every((n) => nums.includes(n))) common.push(['花槓（春夏秋冬）', 2]);
-    if ([5, 6, 7, 8].every((n) => nums.includes(n))) common.push(['花槓（梅蘭菊竹）', 2]);
   }
-  if (flags.kongDraw && selfDraw) common.push(['槓上開花', 1]);
-  if (flags.lastTile && selfDraw) common.push(['海底撈月', 1]);
+  if ((flags.kongDraw || flags.flowerDraw) && selfDraw) common.push(['槓上開花（嶺上自摸）', 1]);
+  else if (flags.lastTile && selfDraw) common.push(['海底撈月', 1]);
   if (flags.lastTile && !selfDraw) common.push(['河底撈魚', 1]);
   if (flags.robKong) common.push(['搶槓', 1]);
   if (flags.heaven) common.push(['天胡', 24]);
-  if (flags.earth) common.push(['地胡', 16]);
+  else if (flags.earth) common.push(['地胡', 16]);
+  else if (flags.humanHand && !selfDraw) common.push(['人胡', 16]);
+
+  // 計算胡牌前的聽牌數量（只有唯一獨聽 1 種牌才計邊張/中洞/單吊 1 台！）
+  const preHand = [...concealed];
+  const wk = preHand.indexOf(winTile);
+  if (wk >= 0) preHand.splice(wk, 1);
+  const singleWait = getShapeWaits(preHand, melds).length === 1;
 
   const candidates = [];
 
@@ -376,11 +400,16 @@ export function scoreTaiwan(ctx) {
   }
 
   for (const d of decompositions(c)) {
-    const mine = d.melds.map((m) => ({
-      ...m,
-      kong: false,
-      concealed: m.type === 'pung' && !(m.idx === winIdx && !selfDraw),
-    }));
+    const winFitsChow = !selfDraw && d.melds.some((m) => m.type === 'chow' && winIdx >= m.idx && winIdx <= m.idx + 2);
+    let brokeOnePung = false;
+    const mine = d.melds.map((m) => {
+      let isConc = m.type === 'pung';
+      if (isConc && !selfDraw && m.idx === winIdx && !winFitsChow && !brokeOnePung) {
+        isConc = false;
+        brokeOnePung = true;
+      }
+      return { ...m, kong: false, concealed: isConc };
+    });
     const all = [...mine, ...exposed];
     if (all.length !== 5) continue; // 台灣牌必須 5 面子 + 1 眼
     const pair = d.pair;
@@ -404,24 +433,29 @@ export function scoreTaiwan(ctx) {
     else for (const m of dragonP) pat.push([`三元牌（${DRAGON_NAME[m.idx]}）`, 1]);
 
     const allHon = idxs.every(isHonor);
+    const allTerm = idxs.every(isTerm);
+    const allTermHon = idxs.every((i) => isHonor(i) || isTerm(i));
     const suits = new Set(idxs.filter((i) => i < 27).map(suitOf));
     const hasHon = idxs.some(isHonor);
     if (allHon) pat.push(['字一色', 16]);
     else if (suits.size === 1 && !hasHon) pat.push(['清一色', 8]);
     else if (suits.size === 1 && hasHon) pat.push(['混一色', 4]);
 
-    if (pungs.length === 5) pat.push(['碰碰胡', 4]);
+    if (allTerm) pat.push(['清老頭（清么九）', 8]);
+    else if (allTermHon && !allHon) pat.push(['混老頭（花么九）', 4]);
+    else if (pungs.length === 5 && !allHon) pat.push(['碰碰胡', 4]);
 
     if (concealedPungs === 5) pat.push(['五暗刻', 8]);
     else if (concealedPungs === 4) pat.push(['四暗刻', 5]);
     else if (concealedPungs === 3) pat.push(['三暗刻', 2]);
 
     // 全求人：5 組皆為吃/碰/明槓，最後單吊胡別人捨牌
-    if (!selfDraw && melds.length === 5 && melds.every((m) => !m.concealed)) {
+    const isQuanQiuRen = !selfDraw && melds.length === 5 && melds.every((m) => !m.concealed);
+    if (isQuanQiuRen) {
       pat.push(['全求人', 2]);
     }
 
-    // 台灣平胡：無花、無字、全順子(5組)、非自摸、兩面聽
+    // 台灣平胡：無花、無字、全順子(5組)、非自摸、兩面聽、非字牌眼
     const isRyanmen = mine.some((m) => {
       if (m.type !== 'chow') return false;
       const pos = m.idx % 9;
@@ -429,8 +463,12 @@ export function scoreTaiwan(ctx) {
     });
     if (flowers.length === 0 && !hasHon && chows.length === 5 && !selfDraw && isRyanmen) {
       pat.push(['平胡', 2]);
-    } else if (pair === winIdx) {
-      pat.push(['單吊（獨聽）', 1]);
+    } else if (singleWait && !isQuanQiuRen) {
+      const isKanchan = mine.some((m) => m.type === 'chow' && winIdx === m.idx + 1);
+      const isPenchan = mine.some((m) => m.type === 'chow' && ((m.idx % 9 === 0 && winIdx === m.idx + 2) || (m.idx % 9 === 6 && winIdx === m.idx)));
+      if (pair === winIdx) pat.push(['單吊（獨聽）', 1]);
+      else if (isKanchan) pat.push(['中洞（嵌張獨聽）', 1]);
+      else if (isPenchan) pat.push(['邊張（獨聽）', 1]);
     }
 
     candidates.push(pat);
@@ -458,8 +496,9 @@ export const US_SCORECARD_GUIDE = [
   { cat: '2468 Evens (雙數牌型)', pts: 30, desc: '全由 2、4、6、8 雙數牌（可配花牌）組成刻/槓 + 對子' },
   { cat: '13579 Odds (單數牌型)', pts: 30, desc: '全由 1、3、5、7、9 單數牌（可配花牌）組成刻/槓 + 對子' },
   { cat: '369 Numbers (三六九牌型)', pts: 30, desc: '全由 3、6、9 數字牌（可配花牌/三元）組成刻/槓 + 對子' },
-  { cat: 'Consecutive Run (連號刻組)', pts: 30, desc: '連續數字（跨度 ≤ 4，如 3·4·5·6）刻/槓 + 對子（可配花）' },
-  { cat: 'Flush / All-Pungs (刻子成胡)', pts: 25, desc: '4 組刻子/槓（可用 Joker 替代刻槓，對子不可用 Joker）+ 1 對子' },
+  { cat: 'Consecutive Run (連號刻組)', pts: 30, desc: '連續數字（跨度 ≤ 4，如 3·4·5·6）刻/槓 + 對子（可配花/三元）' },
+  { cat: 'Terminals 1 & 9 (么九刻組)', pts: 35, desc: '全由 1、9 么九牌（可配花牌/番子）組成刻/槓 + 對子' },
+  { cat: 'One-Suit Pungs (清混一色刻)', pts: 25, desc: '單一數牌花色（可配花牌/番子）4 組刻/槓 + 1 對子' },
 ];
 
 // 美麻面子分解：35 類天然牌 (0..33 為 34 種標準牌, 34 為花牌組 'F' — NMJL 規則中所有花牌視為同一類可互湊花對/花刻/花槓！)
@@ -499,7 +538,8 @@ function findPungsWithJokers(c, jokersLeft, groupsNeeded, startIdx, acc, out) {
 }
 
 export function scoreAmerican(ctx) {
-  const { concealed, melds = [], selfDraw, rules = {} } = ctx;
+  const { concealed, melds = [], selfDraw, flags = {} } = ctx;
+  const hasOpen = melds.some((m) => !m.concealed);
   const totalJokers = [...concealed, ...melds.flatMap((m) => m.tiles)].filter(isJoker).length;
   const c = new Array(35).fill(0);
   let handJokers = 0;
@@ -561,6 +601,8 @@ export function scoreAmerican(ctx) {
       cat = ['Winds & Dragons（風與三元牌卡）', 35];
     } else if (nums.length > 0 && new Set(nums).size === 1) {
       cat = [`Like Numbers（全 ${nums[0]} 同數牌卡）`, 35];
+    } else if (nums.length > 0 && nums.every((n) => n === 1 || n === 9)) {
+      cat = ['Terminals 1 & 9（么九美麻牌卡）', 35];
     } else if (nums.length > 0 && nums.every((n) => n % 2 === 0) && idxs.every((i) => i < 27 || i === 34 || i >= 31)) {
       cat = ['2468 Evens（雙數美麻牌卡）', 30];
     } else if (nums.length > 0 && nums.every((n) => n % 2 === 1) && idxs.every((i) => i < 27 || i === 34 || i >= 31)) {
@@ -570,15 +612,15 @@ export function scoreAmerican(ctx) {
     } else if (nums.length > 0 && Math.max(...nums) - Math.min(...nums) <= 3 && suits.size <= 2) {
       cat = ['Consecutive Run（連號刻槓牌卡）', 30];
     } else if (suits.size <= 1) {
-      cat = ['One-Suit Pungs（清混刻美麻牌卡）', 25];
-    } else if (rules.usAnyPungs !== false) {
-      cat = ['All-Pungs Mahjong（刻槓成胡）', 25];
+      cat = ['One-Suit Pungs（清混一色美麻牌卡）', 25];
     }
 
     if (!cat) continue;
     const items = [{ name: cat[0], fan: cat[1] }];
+    if (!hasOpen) items.push({ name: 'Concealed（門前清全暗胡）', fan: 10 });
     if (totalJokers === 0) items.push({ name: 'Jokerless（無百搭清胡獎勵）', fan: 15 });
     if (selfDraw) items.push({ name: 'Self-Drawn（自摸獎勵）', fan: 10 });
+    if (flags.lastTile) items.push({ name: 'Sea Bottom（海底胡牌獎勵）', fan: 10 });
     const fan = items.reduce((s, it) => s + it.fan, 0);
     const res = { fan, limit: false, items, unit: fan };
     if (!best || res.fan > best.fan) best = res;

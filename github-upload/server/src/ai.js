@@ -236,6 +236,22 @@ function evaluateTileKeepValue(t, hand, h, s, plan, c, rem) {
     if (c[i] === 2 && rem[i] >= 1) v += 5;
   }
 
+  // 對場上已明顯做大牌/聽牌之對手的危險牌保留警戒（避免三家電腦互餵秒胡）
+  const myMelds = h.p[s].melds.length;
+  if (myMelds < 3 && c[i] < 3) {
+    for (let opp = 0; opp < 4; opp++) {
+      if (opp === s) continue;
+      const om = h.p[opp].melds;
+      if (om.length >= 2) {
+        const oppSuits = om.map((m) => suitOfTile(m.tiles[0])).filter((x) => x >= 0);
+        // 對手兩組以上同色副露（疑似混一色/清一色）或三組副露聽牌警戒：若該牌未現過且自己手牌尚遠，避免隨意銃出生張
+        if (oppSuits.length >= 2 && new Set(oppSuits).size === 1 && suit === oppSuits[0] && rem[i] >= 2 && v < 7) {
+          v += 2.8;
+        }
+      }
+    }
+  }
+
   // 日麻專屬策略：寶牌加權、斷么傾向與對立直者現物防守
   if (h.variant === 'riichi') {
     const doras = (h.activeDoraIndicators?.() || []).map(doraFromIndicator);
@@ -367,23 +383,75 @@ export function chooseDiscard(h, s) {
   return best;
 }
 
-// 判斷副露「上(吃)」是否真的改善手牌（不拆現成暗刻）
-function pickSmartChow(chows, hand, plan, c) {
+// 計算手牌目前已成面子（刻/順）與搭子/對子進度，確保鳴牌真的推進向聽（絕不拆現成面子亂上亂碰跳過玩家回合！）
+function calcMeldProgress(cArr) {
+  const c = [...cArr];
+  let melds = 0;
+  for (let i = 0; i < 34; i++) {
+    while (c[i] >= 3) { c[i] -= 3; melds++; }
+    while (i < 27 && i % 9 <= 6 && c[i] > 0 && c[i + 1] > 0 && c[i + 2] > 0) {
+      c[i]--; c[i + 1]--; c[i + 2]--; melds++;
+    }
+  }
+  let pairs = 0, taatsu = 0;
+  for (let i = 0; i < 34; i++) {
+    if (c[i] >= 2) { c[i] -= 2; pairs++; }
+  }
+  for (let i = 0; i < 27; i++) {
+    const pos = i % 9;
+    if (c[i] > 0 && pos <= 7 && c[i + 1] > 0) { c[i]--; c[i + 1]--; taatsu++; }
+    else if (c[i] > 0 && pos <= 6 && c[i + 2] > 0) { c[i]--; c[i + 2]--; taatsu++; }
+  }
+  return { melds, pairs, taatsu, score: melds * 10 + Math.min(4, pairs + taatsu) * 3 + (pairs > 0 ? 2 : 0) };
+}
+
+function pickSmartChow(chows, hand, plan, c, h, s) {
+  const pl = h.p[s];
+  const targetMelds = h.variant === 'tw' ? 5 : 4;
+  const before = calcMeldProgress(c);
+
+  // 開局前兩巡（discardCount < 8）若未開副露且離聽牌尚遠，保持門前清摸牌，不亂上牌搶巡
+  if (pl.melds.length === 0 && h.discardCount < 8 && before.melds + pl.melds.length < targetMelds - 2) {
+    return null;
+  }
+
+  let best = null;
+  let bestGain = 0;
   for (const [a, b] of chows) {
     const ia = toIdx(a), ib = toIdx(b);
     if (ia < 0 || ib < 0) continue;
     if (plan.mode === 'flush' && Math.floor(ia / 9) !== plan.suit) continue;
-    // 避免拆掉手上的暗刻去吃牌
-    if (c[ia] >= 3 || c[ib] >= 3) continue;
-    if (c[ia] === 1 && c[ib] === 1) return [a, b];
+    if (c[ia] >= 3 || c[ib] >= 3) continue; // 不拆暗刻
+
+    const afterC = [...c];
+    afterC[ia]--;
+    afterC[ib]--;
+    const after = calcMeldProgress(afterC);
+    // 新副露算 +1 組完成面子 (melds + 1)：必須實質增加完成面子數，絕不拆東牆補西牆！
+    if (after.melds + 1 <= before.melds) continue;
+    const gain = (after.score + 10) - before.score;
+    if (gain >= 5 && gain > bestGain) {
+      bestGain = gain;
+      best = [a, b];
+    }
   }
-  // 次選：不拆暗刻即可
-  for (const [a, b] of chows) {
-    const ia = toIdx(a), ib = toIdx(b);
-    if (plan.mode === 'flush' && Math.floor(ia / 9) !== plan.suit) continue;
-    if (c[ia] < 3 && c[ib] < 3) return [a, b];
+  return best;
+}
+
+function shouldSmartPong(tileIdx, c, h, s, valued) {
+  if (valued) return true; // 有番役牌/番子必碰
+  const pl = h.p[s];
+  const before = calcMeldProgress(c);
+  const afterC = [...c];
+  afterC[tileIdx] -= 2;
+  const after = calcMeldProgress(afterC);
+  // 若這對牌原本被夾在兩組順子裡，碰了反而沒增加完成面子則不碰
+  if (after.melds + 1 <= before.melds) return false;
+  // 若碰完後手上將失去唯一雀頭且離聽牌尚早，開局前兩巡先忍耐保留門清彈性
+  if (pl.melds.length === 0 && h.discardCount < 6 && after.pairs === 0 && after.melds + 1 < (h.variant === 'tw' ? 4 : 3)) {
+    return false;
   }
-  return null;
+  return true;
 }
 
 /** Perform one bot step for seat s. Returns true if acted. */
@@ -414,9 +482,15 @@ export function botAct(h, s) {
     const valued = i >= 27 && isValuedHonorIdx(i, h, s);
     const tSuit = i >= 0 && i < 27 ? Math.floor(i / 9) : -1;
 
-    // 美國麻將副露決策
+    // 美國麻將副露決策（需符合目標牌卡且不濫用唯一百搭於過早副露）
     if (h.variant === 'us') {
       const fitsUs = isFlower(t) || (i >= 0 && plan.usFilter?.(i));
+      const natCount = isFlower(t) ? pl.hand.filter(isFlower).length : pl.hand.filter((x) => x === t).length;
+      // 開局前兩巡若需貼出百搭才夠碰，先保留百搭在手牌維持彈性
+      if (natCount < 2 && h.discardCount < 10 && pl.melds.length < 2) {
+        h.respond(s, 'pass');
+        return true;
+      }
       if (o.actions.includes('kong') && fitsUs) return h.respond(s, 'kong'), true;
       if (o.actions.includes('pong') && fitsUs) return h.respond(s, 'pong'), true;
       h.respond(s, 'pass');
@@ -435,16 +509,16 @@ export function botAct(h, s) {
       });
       if (o.actions.includes('pong') && valued) return h.respond(s, 'pong'), true;
       if (plan.mode === 'flush' && (tSuit === plan.suit || i >= 27)) {
-        if (o.actions.includes('pong')) return h.respond(s, 'pong'), true;
+        if (o.actions.includes('pong') && shouldSmartPong(i, c, h, s, valued)) return h.respond(s, 'pong'), true;
         if (o.actions.includes('chow')) {
-          const ch = pickSmartChow(o.chows, pl.hand, plan, c);
+          const ch = pickSmartChow(o.chows, pl.hand, plan, c, h, s);
           if (ch) return h.respond(s, 'chow', ch), true;
         }
       }
       if ((hasOpenYakuhai || allSimples) && pl.melds.length > 0) {
-        if (o.actions.includes('pong') && c[i] === 2) return h.respond(s, 'pong'), true;
+        if (o.actions.includes('pong') && c[i] === 2 && shouldSmartPong(i, c, h, s, valued)) return h.respond(s, 'pong'), true;
         if (o.actions.includes('chow')) {
-          const ch = pickSmartChow(o.chows, pl.hand, plan, c);
+          const ch = pickSmartChow(o.chows, pl.hand, plan, c, h, s);
           if (ch) return h.respond(s, 'chow', ch), true;
         }
       }
@@ -455,14 +529,15 @@ export function botAct(h, s) {
     // 香港廣東牌（3番起糊）精準副露決策
     if (h.variant === 'hk' && h.rules.minFan >= 3) {
       if (plan.mode === 'flush') {
-        // 混一色/清一色：只鳴目標花色或字牌！絕不鳴雜色破壞牌型！
         const inFlush = tSuit === plan.suit || i >= 27;
         if (inFlush) {
           if (o.actions.includes('kong') && (valued || tSuit === plan.suit)) return h.respond(s, 'kong'), true;
-          if (o.actions.includes('pong') && (valued || c[i] === 2)) return h.respond(s, 'pong'), true;
+          if (o.actions.includes('pong') && (valued || (c[i] === 2 && shouldSmartPong(i, c, h, s, valued)))) {
+            return h.respond(s, 'pong'), true;
+          }
           const offSuitLeft = pl.hand.filter((x) => suitOfTile(x) >= 0 && suitOfTile(x) !== plan.suit).length;
-          if (o.actions.includes('chow') && tSuit === plan.suit && offSuitLeft <= 4) {
-            const ch = pickSmartChow(o.chows, pl.hand, plan, c);
+          if (o.actions.includes('chow') && tSuit === plan.suit && offSuitLeft <= 3) {
+            const ch = pickSmartChow(o.chows, pl.hand, plan, c, h, s);
             if (ch) return h.respond(s, 'chow', ch), true;
           }
         }
@@ -471,7 +546,6 @@ export function botAct(h, s) {
       }
 
       if (plan.mode === 'toitoi') {
-        // 對對糊：有對必碰、絕不上牌（上牌會破對對糊）！
         if (o.actions.includes('kong')) return h.respond(s, 'kong'), true;
         if (o.actions.includes('pong')) return h.respond(s, 'pong'), true;
         h.respond(s, 'pass');
@@ -479,11 +553,11 @@ export function botAct(h, s) {
       }
     }
 
-    // 夠番快糊 / 0番雞糊 / 台灣 16 張麻將：積極有效率鳴牌防流局
+    // 夠番快糊 / 0番雞糊 / 台灣 16 張麻將：僅在實質推進向聽時鳴牌
     if (o.actions.includes('kong') && (valued || c[i] === 3)) return h.respond(s, 'kong'), true;
-    if (o.actions.includes('pong') && (valued || c[i] === 2)) return h.respond(s, 'pong'), true;
+    if (o.actions.includes('pong') && shouldSmartPong(i, c, h, s, valued)) return h.respond(s, 'pong'), true;
     if (o.actions.includes('chow')) {
-      const ch = pickSmartChow(o.chows, pl.hand, plan, c);
+      const ch = pickSmartChow(o.chows, pl.hand, plan, c, h, s);
       if (ch) return h.respond(s, 'chow', ch), true;
     }
     h.respond(s, 'pass');

@@ -5,6 +5,7 @@ import { evaluateWin, getShapeWaits, VARIANT_INFO } from './variants.js';
 export const DEFAULT_RULES = {
   variant: 'hk',         // 'hk' | 'riichi' | 'tw' | 'us'
   flowers: true,         // 香港牌可開關；台麻必開；日麻無花；美麻花牌入牌
+  hkNewStyle: false,     // 香港牌：false=傳統港麻, true=新章港麻（含七對/一般高/三暗刻/斷么/三色/一氣）
   minFan: 3,             // 香港牌起糊番數 (台麻/美麻無最低番限制，日麻固定 1 役起糊)
   maxFan: 10,            // 香港牌封頂番數
   scoring: 'half',       // half=半辣上, full=全辣上, custom=自訂倍率
@@ -32,6 +33,7 @@ export function sanitizeRules(r = {}) {
   const out = {
     variant,
     flowers: variant === 'riichi' ? false : (variant === 'tw' || variant === 'us') ? true : (r.flowers === undefined ? d.flowers : !!r.flowers),
+    hkNewStyle: !!r.hkNewStyle,
     minFan: variant === 'hk' ? num(r.minFan, d.minFan, 0, 13) : variant === 'riichi' ? 1 : 0,
     maxFan: num(r.maxFan, d.maxFan, 1, 13),
     scoring: ['half', 'full', 'custom'].includes(r.scoring) ? r.scoring : d.scoring,
@@ -201,6 +203,8 @@ export class Hand {
     this.lastDiscard = null;
     this.lastDraw = null;
     this.kongDraw = false;
+    this.kongChain = 0;
+    this.flowerDraw = false;
     this.kongCount = 0;
     this.discardCount = 0;
     this.anyCall = false;
@@ -392,12 +396,14 @@ export class Hand {
     let t = this.takeFromWall(fromBack);
     if (!t) return this.exhaust();
     const pl = this.p[s];
+    this.flowerDraw = false;
     if (this.autoFlower) {
       while (isFlower(t)) {
         pl.flowers.push(t);
+        this.flowerDraw = this.discardCount > 0 || this.anyCall;
         this.event({ type: 'flower', seat: s, tile: t });
-        // 台灣麻將集滿 8 張花可直接八仙過海胡牌
-        if (this.variant === 'tw' && pl.flowers.length === 8) {
+        // 香港牌與台灣牌集滿 8 張花皆可直接八仙過海自摸胡牌！
+        if ((this.variant === 'tw' || this.variant === 'hk') && pl.flowers.length === 8) {
           pl.hand.push(t);
           this.lastDraw = t;
           this.turn = s;
@@ -453,10 +459,15 @@ export class Hand {
         doubleRiichi: pl.doubleRiichi,
         ippatsu: pl.ippatsu,
         kongDraw: selfDraw && this.kongDraw,
+        doubleKongDraw: selfDraw && this.kongChain >= 2,
+        flowerDraw: selfDraw && this.flowerDraw,
         lastTile: this.playableWallLeft() === 0,
         robKong: !!extra.robKong,
-        heaven: selfDraw && s === this.dealer && this.discardCount === 0 && !this.anyCall,
-        earth: !selfDraw && s !== this.dealer && this.discardCount === 1 && !this.anyCall && !extra.robKong,
+        heaven: selfDraw && s === this.dealer && this.discardCount === 0 && !this.anyCall && pl.melds.length === 0,
+        earth:
+          (selfDraw && s !== this.dealer && pl.allDiscarded.length === 0 && !this.anyCall && pl.melds.length === 0) ||
+          (this.variant !== 'riichi' && !selfDraw && s !== this.dealer && this.discardCount === 1 && !this.anyCall && !extra.robKong),
+        humanHand: !selfDraw && s !== this.dealer && pl.allDiscarded.length === 0 && this.discardCount <= 4 && !this.anyCall && !extra.robKong,
       },
     });
   }
@@ -584,6 +595,8 @@ export class Hand {
     pl.allDiscarded.push(tile);
     this.discardCount++;
     this.kongDraw = false;
+    this.kongChain = 0;
+    this.flowerDraw = false;
     this.lastDraw = null;
     this.lastDiscard = { seat: s, tile, riichi: !!declareRiichi };
     this.event({ type: declareRiichi ? 'riichi' : 'discard', seat: s, tile });
@@ -723,6 +736,7 @@ export class Hand {
         this.kongCount++;
         if (this.variant === 'riichi' && this.doraCount < 5) this.doraCount++;
         this.kongDraw = true;
+        this.kongChain++;
         return this.drawTile(pk, true);
       }
       this.phase = 'discard';
@@ -759,6 +773,7 @@ export class Hand {
       this.kongCount++;
       if (this.variant === 'riichi' && this.doraCount < 5) this.doraCount++;
       this.kongDraw = true;
+      this.kongChain++;
       return this.drawTile(s, true);
     }
     removeTiles(pl.hand, tile, 1);
@@ -777,6 +792,7 @@ export class Hand {
     this.kongCount++;
     if (this.variant === 'riichi' && this.doraCount < 5) this.doraCount++;
     this.kongDraw = true;
+    this.kongChain++;
     this.drawTile(s, true);
   }
 
