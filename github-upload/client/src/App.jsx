@@ -184,15 +184,12 @@ export default function App() {
   const currentUrlRoom = new URLSearchParams(location.search).get('room')?.toUpperCase() || '';
 
   return (
-    <div className="h-full">
+    <div className="h-[100dvh] w-full overflow-hidden">
       {!connected && (
-        <div className="fixed top-0 inset-x-0 z-50 bg-red-700 text-center text-sm py-1">
+        <div className="fixed top-0 inset-x-0 z-50 bg-red-700 text-center text-xs sm:text-sm py-1">
           連線中斷，正在嘗試重新連線（60 秒內可回到原座位，期間由 AI 暫代出牌）…
         </div>
       )}
-      <div className="portrait-hint fixed inset-0 z-40 bg-black/85 items-center justify-center text-center p-8 text-lg">
-        📱 請將手機轉為橫向以獲得最佳體驗
-      </div>
       {!state ? (
         <Home urlRoom={currentUrlRoom} onCreate={create} onJoin={join} error={error} joining={joining} isPrimary={isPrimary} />
       ) : state.room.status === 'lobby' ? (
